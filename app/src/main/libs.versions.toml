@@ -1,0 +1,10 @@
+toml
+[versions]
+# ... keep existing versions
+osmdroid = "6.1.20"
+
+[libraries]
+# ... keep existing libraries
+osmdroid-android = { group = "org.osmdroid", name = "osmdroid-android", version.ref = "osmdroid" }
+
+# ... keep existing plugins
