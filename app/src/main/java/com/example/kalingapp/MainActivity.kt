@@ -39,34 +39,14 @@ class MainActivity : AppCompatActivity() {
     private var startNode: String? = null
     private var endNode: String? = null
     private var evacuationNode: String? = null
-    private val blockedLines = mutableListOf<Polyline>()
     private val blockedEdges = mutableSetOf<String>()
 
-    private val hazardCenters = mutableListOf<GeoPoint>()
+
 
     private var tapMarker: Marker? = null
 
 
     private lateinit var loadingBar: ProgressBar
-
-
-    private fun drawableToBitmap(drawable: Drawable): Bitmap {
-        val bitmap = Bitmap.createBitmap(
-            drawable.intrinsicWidth,
-            drawable.intrinsicHeight,
-            Bitmap.Config.ARGB_8888
-        )
-        val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, canvas.width, canvas.height)
-        drawable.draw(canvas)
-        return bitmap
-    }
-
-
-
-
-
-
 
     private val handler = Handler(Looper.getMainLooper())
 
@@ -99,16 +79,6 @@ class MainActivity : AppCompatActivity() {
 
 
 
-
-        //  waitForGPSThenRoute()
-
-        var isolatedNodes = 0
-
-        for ((id, neighbors) in graph.adjacencyList) {
-            if (neighbors.isEmpty()) {
-                isolatedNodes++
-            }
-        }
         val mainComponent = getMainComponent()
 
         val evacuationPoint = GeoPoint(6.143711, 125.179137)
@@ -478,24 +448,6 @@ class MainActivity : AppCompatActivity() {
         return path.reversed()
     }
 
-    fun testReachability(graph: Graph, start: String, end: String): Boolean {
-        val visited = mutableSetOf<String>()
-        val stack = ArrayDeque<String>()
-        stack.add(start)
-
-        while (stack.isNotEmpty()) {
-            val node = stack.removeLast()
-            if (!visited.add(node)) continue
-
-            if (node == end) return true
-
-            graph.adjacencyList[node]?.forEach {
-                stack.add(it.to)
-            }
-        }
-
-        return false
-    }
 
     private fun startRoutingFromTap() {
         val start = startNode
@@ -553,26 +505,6 @@ class MainActivity : AppCompatActivity() {
         Log.d("ROUTE_DEBUG", "Blocked edges count = ${blockedEdges.size}")
     }
 
-    private fun debugGraphConnectivity() {
-
-        val visited = mutableSetOf<String>()
-        val start = graph.nodes.keys.first()
-
-        val stack = ArrayDeque<String>()
-        stack.add(start)
-
-        while (stack.isNotEmpty()) {
-
-            val node = stack.removeLast()
-            if (!visited.add(node)) continue
-
-            graph.adjacencyList[node]?.forEach {
-                stack.add(it.to)
-            }
-        }
-
-        Log.d("GRAPH_DEBUG", "Connected: ${visited.size} / ${graph.nodes.size}")
-    }
 
     private fun getMainComponent(): Set<String> {
 
