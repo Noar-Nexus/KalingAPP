@@ -21,6 +21,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.ProgressBar
 import android.widget.Toast
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 
 
 class MainActivity : AppCompatActivity() {
@@ -42,7 +46,21 @@ class MainActivity : AppCompatActivity() {
 
     private var tapMarker: Marker? = null
 
+
     private lateinit var loadingBar: ProgressBar
+
+
+    private fun drawableToBitmap(drawable: Drawable): Bitmap {
+        val bitmap = Bitmap.createBitmap(
+            drawable.intrinsicWidth,
+            drawable.intrinsicHeight,
+            Bitmap.Config.ARGB_8888
+        )
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, canvas.width, canvas.height)
+        drawable.draw(canvas)
+        return bitmap
+    }
 
 
 
@@ -56,6 +74,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         setContentView(R.layout.activity_main)
+
 
         loadingBar = findViewById(R.id.loadingBar)
 
@@ -71,8 +90,9 @@ class MainActivity : AppCompatActivity() {
         Log.d("OSM", "Graph nodes: ${graph.nodes.size}")
 
         setupMap()
-        //setupGPS()
-        //setupUpdater()
+        setupGPS()
+        setupUpdater()
+        waitForGPSThenRoute()
         requestLocationPermission()
         simulateFloodNearEvac()
 
@@ -122,21 +142,27 @@ class MainActivity : AppCompatActivity() {
 
             override fun onSingleTapConfirmed(e: MotionEvent, mapView: MapView): Boolean {
 
-
-
                 val geoPoint = mapView.projection.fromPixels(e.x.toInt(), e.y.toInt()) as GeoPoint
                 val nearest = findNearestNode(geoPoint)
 
                 val hasEdges = graph.adjacencyList[nearest]?.isNotEmpty() == true
-                if (!hasEdges) return true
+                if (!hasEdges) {
+                    Toast.makeText(this@MainActivity, "No road nearby", Toast.LENGTH_SHORT).show()
+                    return true
+                }
 
-                // 🔥 REMOVE old marker
-                tapMarker?.let { map.overlays.remove(it) }
+                // 🔥 toggle behavior
+                if (startNode == nearest && tapMarker != null) {
+                    clearSelection()
+                    Toast.makeText(this@MainActivity, "Selection cleared", Toast.LENGTH_SHORT).show()
+                    return true
+                }
 
-                // 🔥 CREATE new marker
+                clearSelection()
+
                 tapMarker = Marker(map).apply {
                     position = geoPoint
-                    title = "Selected Location"
+                    // DO NOT CHANGE ICON
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                 }
 
@@ -148,7 +174,6 @@ class MainActivity : AppCompatActivity() {
                 startRoutingFromTap()
 
                 map.invalidate()
-
                 return true
             }
         })
@@ -193,22 +218,22 @@ class MainActivity : AppCompatActivity() {
         Log.d("BLOCK", "Flood simulation applied near evac")
     }
 
-  //  private fun waitForGPSThenRoute() {
+ private fun waitForGPSThenRoute() {
 
-    //      handler.post(object : Runnable {
-    //         override fun run() {
+         handler.post(object : Runnable {
+            override fun run() {
 
-    //             val location = myLocationOverlay.myLocation
+                val location = myLocationOverlay.myLocation
 
-    //             if (location != null) {
-    //                 startRouting()
-    //             } else {
-    //                Log.d("GPS", "Waiting for GPS...")
-    //                handler.postDelayed(this, 2000)
-    //             }
-    //         }
-    //      })
-    // }
+                 if (location != null) {
+                     startRouting()
+                 } else {
+                    Log.d("GPS", "Waiting for GPS...")
+                    handler.postDelayed(this, 2000)
+                                  }
+             }
+         })
+     }
 
 
     private fun findNearestNode(point: GeoPoint): String {
@@ -349,7 +374,7 @@ class MainActivity : AppCompatActivity() {
 
         val marker = Marker(map).apply {
             position = sanIsidro
-            title = "Evacuation Center"
+            //DO NOT CHANGE ICON
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
         }
 
@@ -367,15 +392,17 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-
-
     private fun setupGPS() {
 
         val provider = GpsMyLocationProvider(this)
 
         myLocationOverlay = MyLocationNewOverlay(provider, map)
+
         myLocationOverlay.enableMyLocation()
         myLocationOverlay.enableFollowLocation()
+        myLocationOverlay.setDrawAccuracyEnabled(true)
+
+        // 🚫 DO NOT customize arrow or direction system
 
         map.overlays.add(myLocationOverlay)
     }
@@ -418,7 +445,7 @@ class MainActivity : AppCompatActivity() {
             Log.d("ROUTE", "Rerouting, moved $distance meters")
 
             lastRoutePoint = currentPoint
-           // startRouting() // 🔥 REQUIRED
+            startRouting() // 🔥 REQUIRED
         }
     }
 
@@ -723,10 +750,50 @@ class MainActivity : AppCompatActivity() {
         Log.d("BLOCK", "Blocked ${edgesToBlock.size} edges in radius")
     }
 
+    private fun startRouting() {
+
+        val location = myLocationOverlay.myLocation
+
+        if (location == null) {
+            Toast.makeText(this, "Getting GPS location...", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val currentPoint = GeoPoint(location.latitude, location.longitude)
+        val nearest = findNearestNode(currentPoint)
+
+        val hasEdges = graph.adjacencyList[nearest]?.isNotEmpty() == true
+        if (!hasEdges) {
+            Log.e("GPS_ROUTE", "GPS node has no edges")
+            return
+        }
+
+        startNode = nearest
+        endNode = evacuationNode
+
+        Log.d("GPS_ROUTE", "Start (GPS) = $startNode")
+        Log.d("GPS_ROUTE", "End (Evac) = $endNode")
+
+        startRoutingFromTap()
+    }
+
     private fun clearRoute() {
         routeLine?.let {
             map.overlays.remove(it)
             routeLine = null
         }
+    }
+
+    private fun clearSelection() {
+        tapMarker?.let {
+            map.overlays.remove(it)
+            tapMarker = null
+        }
+
+        startNode = null
+        endNode = null
+        clearRoute()
+
+        map.invalidate()
     }
 }
