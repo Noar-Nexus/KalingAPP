@@ -11,7 +11,8 @@ data class DijkstraResult(
 fun dijkstra(
     graph: Graph,
     start: String,
-    blockedEdges: Set<String> = emptySet()
+    blockedEdges: Set<String> = emptySet(),
+    weightProvider: (Edge) -> Double
 ): DijkstraResult {
 
     val distances = mutableMapOf<String, Double>()
@@ -50,7 +51,7 @@ fun dijkstra(
             if (key in blockedEdges) continue
 
             val neighbor = edge.to
-            val newDist = currentDist + edge.weight
+            val newDist = currentDist + weightProvider(edge)
 
             if (newDist < (distances[neighbor] ?: Double.MAX_VALUE)) {
                 distances[neighbor] = newDist

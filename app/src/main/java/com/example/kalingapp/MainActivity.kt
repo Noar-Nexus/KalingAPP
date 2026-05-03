@@ -37,9 +37,8 @@ class MainActivity : AppCompatActivity() {
     private var evacuationNode: String? = null
     private val blockedEdges = mutableSetOf<String>()
 
-
-
     private var tapMarker: Marker? = null
+    private lateinit var hazardManager: HazardManager
 
 
     private lateinit var loadingBar: ProgressBar
@@ -62,6 +61,9 @@ class MainActivity : AppCompatActivity() {
         // ✅ Load OSM graph
         val parser = OSMParser()
         graph = parser.parse(this, "BarangaySanIsidro.osm")
+        hazardManager = HazardManager(graph, map, blockedEdges)
+
+
 
         Log.d("OSM", "Graph nodes: ${graph.nodes.size}")
 
@@ -70,7 +72,6 @@ class MainActivity : AppCompatActivity() {
         setupUpdater()
         waitForGPSThenRoute()
         requestLocationPermission()
-        simulateFloodNearEvac()
 
 
 
@@ -163,26 +164,10 @@ class MainActivity : AppCompatActivity() {
 
 
 
+
+
     }
 
-    private fun simulateFloodNearEvac() {
-
-        val evac = evacuationNode ?: return
-
-        val edges = graph.adjacencyList[evac] ?: return
-
-        var count = 0
-
-        for (edge in edges) {
-
-            if (count >= 3) break // limit flood spread
-
-            blockRoad(edge.from, edge.to)
-            count++
-        }
-
-        Log.d("BLOCK", "Flood simulation applied near evac")
-    }
 
  private fun waitForGPSThenRoute() {
 
@@ -313,15 +298,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupMap() {
 
-
         val sanIsidro = GeoPoint(6.1438, 125.1793)
-
-        val center1 = GeoPoint(6.142528, 125.179481)
-        blockEdgesInRadius(center1, 40.0)
-
-        val center2 = GeoPoint(6.147041, 125.176570)
-        blockEdgesInRadius(center2, 40.0)
-
 
         map.controller.setZoom(17.5)
         map.controller.setCenter(sanIsidro)
@@ -340,21 +317,11 @@ class MainActivity : AppCompatActivity() {
 
         val marker = Marker(map).apply {
             position = sanIsidro
-            //DO NOT CHANGE ICON
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
         }
 
         map.overlays.add(marker)
-
-        // 🔥 hazards (clean + safe)
-        addHazard(6.142528, 125.179481, 40.0)
-        addHazard(6.147041, 125.176570, 40.0)
-
-
-        map.overlays.add(marker)
         map.invalidate()
-
-
     }
 
 
@@ -461,7 +428,22 @@ class MainActivity : AppCompatActivity() {
 
         Thread {
 
-            val result = dijkstra(graph, start, blockedEdges)
+            val result = dijkstra(
+                graph,
+                start,
+                blockedEdges
+            ) { edge ->
+
+                val fromNode = graph.nodes[edge.from]!!
+                val toNode = graph.nodes[edge.to]!!
+
+                hazardManager.getAdjustedWeight(
+                    GeoPoint(fromNode.lat, fromNode.lon),
+                    GeoPoint(toNode.lat, toNode.lon),
+                    edge.weight
+                )
+            }
+
             val path = getPath(result.previous, end)
 
             runOnUiThread {
@@ -502,6 +484,8 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+
+
     private fun getMainComponent(): Set<String> {
 
         val visited = mutableSetOf<String>()
@@ -537,146 +521,8 @@ class MainActivity : AppCompatActivity() {
         return largestComponent
     }
 
-    private fun blockRoad(from: String, to: String) {
-
-        blockedEdges.add("$from-$to")
-        blockedEdges.add("$to-$from")
-
-        val nodeA = graph.nodes[from] ?: return
-        val nodeB = graph.nodes[to] ?: return
-
-        val line = Polyline().apply {
-            setPoints(
-                listOf(
-                    GeoPoint(nodeA.lat, nodeA.lon),
-                    GeoPoint(nodeB.lat, nodeB.lon)
-                )
-            )
-
-            color = android.graphics.Color.RED
-            width = 20f
-            title = "BLOCKED ROAD"
-        }
 
 
-        map.invalidate()
-    }
-    private fun addHazard(lat: Double, lon: Double, radiusMeters: Double = 40.0) {
-
-        val center = GeoPoint(lat, lon)
-
-        // 🔴 Circle only (clean visual)
-        val circle = org.osmdroid.views.overlay.Polygon().apply {
-            points = createCircle(center, radiusMeters)
-
-            fillColor = 0x33FF0000   // light transparent red
-            strokeColor = android.graphics.Color.RED
-            strokeWidth = 2f
-        }
-
-        map.overlays.add(circle)
-
-        // 🔴 Optional center marker (clean + readable)
-        val marker = Marker(map).apply {
-            position = center
-            title = "Hazard Zone"
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-        }
-
-        map.overlays.add(marker)
-
-        map.invalidate()
-    }
-
-    private fun collectBlockedEdges(center: GeoPoint, radius: Double): List<Pair<String, String>> {
-
-        val result = mutableListOf<Pair<String, String>>()
-
-        for ((fromId, edges) in graph.adjacencyList) {
-
-            val fromNode = graph.nodes[fromId] ?: continue
-            val fromPoint = GeoPoint(fromNode.lat, fromNode.lon)
-
-            for (edge in edges) {
-
-                val toNode = graph.nodes[edge.to] ?: continue
-                val toPoint = GeoPoint(toNode.lat, toNode.lon)
-
-                if (isEdgeInsideRadius(fromPoint, toPoint, center, radius)) {
-                    result.add(edge.from to edge.to)
-                }
-            }
-        }
-
-        return result
-    }
-
-    private fun createCircle(center: GeoPoint, radiusMeters: Double, points: Int = 36): List<GeoPoint> {
-
-        val result = mutableListOf<GeoPoint>()
-
-        val earthRadius = 6371000.0
-
-        val latRad = Math.toRadians(center.latitude)
-        val lonRad = Math.toRadians(center.longitude)
-
-        val angularDistance = radiusMeters / earthRadius
-
-        for (i in 0..points) {
-
-            val bearing = 2 * Math.PI * i / points
-
-            val lat = Math.asin(
-                Math.sin(latRad) * Math.cos(angularDistance) +
-                        Math.cos(latRad) * Math.sin(angularDistance) * Math.cos(bearing)
-            )
-
-            val lon = lonRad + Math.atan2(
-                Math.sin(bearing) * Math.sin(angularDistance) * Math.cos(latRad),
-                Math.cos(angularDistance) - Math.sin(latRad) * Math.sin(lat)
-            )
-
-            result.add(
-                GeoPoint(
-                    Math.toDegrees(lat),
-                    Math.toDegrees(lon)
-                )
-            )
-        }
-
-        return result
-    }
-
-    private fun isEdgeInsideRadius(
-        a: GeoPoint,
-        b: GeoPoint,
-        center: GeoPoint,
-        radius: Double
-    ): Boolean {
-
-        val distA = distanceMeters(a, center)
-        val distB = distanceMeters(b, center)
-
-        if (distA < radius || distB < radius) return true
-
-        val mid = GeoPoint(
-            (a.latitude + b.latitude) / 2,
-            (a.longitude + b.longitude) / 2
-        )
-
-        return distanceMeters(mid, center) < radius
-    }
-
-    private fun blockEdgesInRadius(center: GeoPoint, radius: Double) {
-
-        val edgesToBlock = collectBlockedEdges(center, radius)
-
-        for ((from, to) in edgesToBlock) {
-            blockRoad(from, to)
-        }
-
-        Log.d("BLOCK", "Blocked ${edgesToBlock.size} edges in radius")
-    }
 
     private fun startRouting() {
 
