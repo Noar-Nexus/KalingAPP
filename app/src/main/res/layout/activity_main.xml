@@ -14,4 +14,61 @@
         android:layout_gravity="center"
         android:visibility="gone" />
 
+    <!-- 🔥 CONTROL PANEL -->
+    <LinearLayout
+        android:id="@+id/controlPanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:background="#AA000000">
+
+        <!-- MODE TOGGLE -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnRoute"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="ROUTE" />
+
+            <Button
+                android:id="@+id/btnHazard"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="HAZARD" />
+        </LinearLayout>
+
+        <!-- SEVERITY BUTTONS -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <Button
+                android:id="@+id/btnLight"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="LIGHT" />
+
+            <Button
+                android:id="@+id/btnMedium"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="MEDIUM" />
+
+            <Button
+                android:id="@+id/btnHeavy"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="HEAVY" />
+        </LinearLayout>
+
+    </LinearLayout>
+
 </FrameLayout>

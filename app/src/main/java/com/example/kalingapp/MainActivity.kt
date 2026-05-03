@@ -19,6 +19,7 @@ import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import android.view.MotionEvent
 import android.view.View
+import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.Toast
 
@@ -32,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private var routeLine: Polyline? = null
 
     private var lastRoutePoint: GeoPoint? = null
+    private var lastGpsRouteTime = 0L
     private var startNode: String? = null
     private var endNode: String? = null
     private var evacuationNode: String? = null
@@ -39,19 +41,30 @@ class MainActivity : AppCompatActivity() {
 
     private var tapMarker: Marker? = null
     private lateinit var hazardManager: HazardManager
+    private var isProcessingTap = false
 
 
-    private lateinit var loadingBar: ProgressBar
 
     private val handler = Handler(Looper.getMainLooper())
+
+
+
+
+    private enum class MapMode {
+        ROUTE,
+        HAZARD
+    }
+
+    private var currentMode = MapMode.ROUTE
+
+    private var currentRadius = 40.0
+    private var currentSeverity = Severity.MEDIUM
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         setContentView(R.layout.activity_main)
 
-
-        loadingBar = findViewById(R.id.loadingBar)
 
         Configuration.getInstance().userAgentValue = packageName
 
@@ -62,6 +75,38 @@ class MainActivity : AppCompatActivity() {
         val parser = OSMParser()
         graph = parser.parse(this, "BarangaySanIsidro.osm")
         hazardManager = HazardManager(graph, map, blockedEdges)
+
+        val btnRoute = findViewById<Button>(R.id.btnRoute)
+        val btnHazard = findViewById<Button>(R.id.btnHazard)
+
+        val btnLight = findViewById<Button>(R.id.btnLight)
+        val btnMedium = findViewById<Button>(R.id.btnMedium)
+        val btnHeavy = findViewById<Button>(R.id.btnHeavy)
+
+        btnRoute.setOnClickListener {
+            currentMode = MapMode.ROUTE
+            Toast.makeText(this, "Route Mode", Toast.LENGTH_SHORT).show()
+        }
+
+        btnHazard.setOnClickListener {
+            currentMode = MapMode.HAZARD
+            Toast.makeText(this, "Hazard Mode", Toast.LENGTH_SHORT).show()
+        }
+
+        btnLight.setOnClickListener {
+            currentSeverity = Severity.LIGHT
+            currentRadius = 25.0
+        }
+
+        btnMedium.setOnClickListener {
+            currentSeverity = Severity.MEDIUM
+            currentRadius = 40.0
+        }
+
+        btnHeavy.setOnClickListener {
+            currentSeverity = Severity.HEAVY
+            currentRadius = 60.0
+        }
 
 
 
@@ -110,35 +155,89 @@ class MainActivity : AppCompatActivity() {
             override fun onSingleTapConfirmed(e: MotionEvent, mapView: MapView): Boolean {
 
                 val geoPoint = mapView.projection.fromPixels(e.x.toInt(), e.y.toInt()) as GeoPoint
-                val nearest = findNearestNode(geoPoint)
 
-                val hasEdges = graph.adjacencyList[nearest]?.isNotEmpty() == true
-                if (!hasEdges) {
-                    Toast.makeText(this@MainActivity, "No road nearby", Toast.LENGTH_SHORT).show()
-                    return true
+                when (currentMode) {
+
+                    MapMode.ROUTE -> {
+
+                        if (isProcessingTap) return true
+                        isProcessingTap = true
+
+                        val nearest = findNearestNode(geoPoint)
+
+                        val hasEdges = graph.adjacencyList[nearest]?.isNotEmpty() == true
+
+                        if (!hasEdges) {
+                            Toast.makeText(this@MainActivity, "No road nearby", Toast.LENGTH_SHORT).show()
+                            isProcessingTap = false
+                            return true
+                        }
+
+                        if (startNode == nearest && tapMarker != null) {
+                            clearSelection()
+                            Toast.makeText(this@MainActivity, "Selection cleared", Toast.LENGTH_SHORT).show()
+                            isProcessingTap = false
+                            return true
+                        }
+
+                        clearSelection()
+
+                        tapMarker = Marker(map).apply {
+                            position = geoPoint
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                        }
+
+                        map.overlays.add(tapMarker)
+
+                        startNode = nearest
+                        endNode = evacuationNode
+
+                        startRoutingFromTap()
+
+                        isProcessingTap = false
+                    }
+
+                    MapMode.HAZARD -> {
+
+                        if (isProcessingTap) return true
+                        isProcessingTap = true
+
+                        Toast.makeText(this@MainActivity, "Placing hazard...", Toast.LENGTH_SHORT).show()
+
+                        // 🚀 Move EVERYTHING to background
+                        Thread {
+
+                            val center = geoPoint
+                            val radius = currentRadius
+                            val severity = currentSeverity
+
+                            val zone = HazardZone(
+                                center.latitude,
+                                center.longitude,
+                                radius,
+                                severity
+                            )
+
+                            runOnUiThread {
+
+                                hazardManager.addUserHazard(center, radius, severity)
+
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Hazard placed",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+
+                                map.post {
+                                    map.invalidate() // safer than direct call
+                                }
+
+                                isProcessingTap = false
+                            }
+
+                        }.start()
+                    }
                 }
-
-                // 🔥 toggle behavior
-                if (startNode == nearest && tapMarker != null) {
-                    clearSelection()
-                    Toast.makeText(this@MainActivity, "Selection cleared", Toast.LENGTH_SHORT).show()
-                    return true
-                }
-
-                clearSelection()
-
-                tapMarker = Marker(map).apply {
-                    position = geoPoint
-                    // DO NOT CHANGE ICON
-                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                }
-
-                map.overlays.add(tapMarker)
-
-                startNode = nearest
-                endNode = evacuationNode
-
-                startRoutingFromTap()
 
                 map.invalidate()
                 return true
@@ -271,7 +370,7 @@ class MainActivity : AppCompatActivity() {
 
         routeLine = line
         map.overlays.add(line)
-        map.invalidate()
+
 
         Log.d("ROUTE_DEBUG", "Route nodes = $path")
     }
@@ -321,7 +420,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         map.overlays.add(marker)
-        map.invalidate()
+
     }
 
 
@@ -334,8 +433,6 @@ class MainActivity : AppCompatActivity() {
         myLocationOverlay.enableMyLocation()
         myLocationOverlay.enableFollowLocation()
         myLocationOverlay.setDrawAccuracyEnabled(true)
-
-        // 🚫 DO NOT customize arrow or direction system
 
         map.overlays.add(myLocationOverlay)
     }
@@ -375,10 +472,17 @@ class MainActivity : AppCompatActivity() {
         // Only reroute if moved 10–15m+
         if (distance >= 5.0) {
 
+            val now = System.currentTimeMillis()
+
+            // 🚫 prevent rapid rerouting spam
+            if (now - lastGpsRouteTime < 3000) return
+
+            lastGpsRouteTime = now
+
             Log.d("ROUTE", "Rerouting, moved $distance meters")
 
             lastRoutePoint = currentPoint
-            startRouting() // 🔥 REQUIRED
+            startRouting()
         }
     }
 
@@ -465,12 +569,9 @@ class MainActivity : AppCompatActivity() {
                     tapMarker?.let {
                         map.overlays.remove(it)
                         tapMarker = null
-                        map.invalidate()
                     }
                 }
 
-                // ✅ ALWAYS hide loading AFTER result
-                loadingBar.visibility = View.GONE
 
                 startNode = null
                 endNode = null
@@ -568,6 +669,5 @@ class MainActivity : AppCompatActivity() {
         endNode = null
         clearRoute()
 
-        map.invalidate()
     }
 }

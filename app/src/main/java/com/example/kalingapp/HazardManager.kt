@@ -6,13 +6,16 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 
 
-private val hazardZones = mutableListOf<HazardZone>()
+
 class HazardManager(
 
     private val graph: Graph,
     private val map: MapView,
     private val blockedEdges: MutableSet<String>
+
 ) {
+
+    private val hazardZones = mutableListOf<HazardZone>()
 
     fun blockRoad(from: String, to: String) {
 
@@ -32,8 +35,6 @@ class HazardManager(
             color = android.graphics.Color.RED
             width = 20f
         }
-
-        map.invalidate()
     }
 
     fun addHazard(lat: Double, lon: Double, radiusMeters: Double = 40.0) {
@@ -47,7 +48,7 @@ class HazardManager(
             strokeWidth = 2f
         }
 
-        map.overlays.add(circle)
+
 
         val marker = Marker(map).apply {
             position = center
@@ -55,9 +56,9 @@ class HazardManager(
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
         }
 
-        map.overlays.add(marker)
+        map.overlays.addAll(listOf(circle, marker))
 
-        map.invalidate()
+
     }
 
     fun blockEdgesInRadius(center: GeoPoint, radius: Double) {
@@ -190,4 +191,66 @@ class HazardManager(
 
         return baseWeight * multiplier
     }
+
+
+    private fun drawHazardCircle(
+        center: GeoPoint,
+        radius: Double,
+        severity: Severity
+    ) {
+        val circle = org.osmdroid.views.overlay.Polygon().apply {
+            points = createCircle(center, radius)
+
+            val color = when (severity) {
+                Severity.LIGHT -> 0x3300FF00
+                Severity.MEDIUM -> 0x33FFA500
+                Severity.HEAVY -> 0x33FF0000
+            }
+
+            fillColor = color
+            strokeColor = android.graphics.Color.RED
+            strokeWidth = 2f
+        }
+
+
+
+        val marker = Marker(map).apply {
+            position = center
+            title = "Hazard Zone"
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+        }
+
+
+        map.overlays.addAll(listOf(circle, marker))
+    }
+
+    fun addUserHazard(
+        center: GeoPoint,
+        radius: Double,
+        severity: Severity
+    ) {
+        val zone = HazardZone(
+            center.latitude,
+            center.longitude,
+            radius,
+            severity
+        )
+
+        hazardZones.add(zone)
+
+        Thread {
+
+            val edges = collectBlockedEdges(center, radius)
+
+            for ((from, to) in edges) {
+                blockRoad(from, to)
+            }
+
+            map.post {
+                drawHazardCircle(center, radius, severity)
+            }
+
+        }.start()
+    }
+
 }
