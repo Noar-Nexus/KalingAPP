@@ -21,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 
 
@@ -37,15 +38,14 @@ class MainActivity : AppCompatActivity() {
     private var startNode: String? = null
     private var endNode: String? = null
     private var evacuationNode: String? = null
-    private val blockedEdges = mutableSetOf<String>()
+    private var currentVehicle = VehicleType.CAR
 
     private var tapMarker: Marker? = null
     private lateinit var hazardManager: HazardManager
     private var isProcessingTap = false
 
-
-
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var txtVehicleStatus: TextView
 
 
 
@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         setContentView(R.layout.activity_main)
+        txtVehicleStatus = findViewById(R.id.txtVehicleStatus)
 
 
         Configuration.getInstance().userAgentValue = packageName
@@ -71,10 +72,51 @@ class MainActivity : AppCompatActivity() {
         map = findViewById(R.id.map)
         map.setMultiTouchControls(true)
 
+        val btnBike = findViewById<Button>(R.id.btnBike)
+        val btnCar = findViewById<Button>(R.id.btnCar)
+        val btnEmergency = findViewById<Button>(R.id.btnEmergency)
+        val btnTricycle = findViewById<Button>(R.id.btnTricycle)
+        val btnTruck = findViewById<Button>(R.id.btnTruck)
+
+        btnBike.setOnClickListener {
+            currentVehicle = VehicleType.BIKE
+            Toast.makeText(this, "Bike selected", Toast.LENGTH_SHORT).show()
+            txtVehicleStatus.text = "VEHICLE: BIKE"
+            startRouting()
+        }
+
+        btnCar.setOnClickListener {
+            currentVehicle = VehicleType.CAR
+            Toast.makeText(this, "Car selected", Toast.LENGTH_SHORT).show()
+            txtVehicleStatus.text = "VEHICLE: CAR"
+            startRouting()
+        }
+
+        btnEmergency.setOnClickListener {
+            currentVehicle = VehicleType.EMERGENCY
+            Toast.makeText(this, "Emergency selected", Toast.LENGTH_SHORT).show()
+            txtVehicleStatus.text = "VEHICLE: EMERGENCY VEHICLE"
+            startRouting()
+        }
+
+        btnTricycle.setOnClickListener {
+            currentVehicle = VehicleType.TRICYCLE
+            Toast.makeText(this, "Tricycle selected", Toast.LENGTH_SHORT).show()
+            txtVehicleStatus.text = "VEHICLE: TRICYCLE"
+            startRouting()
+        }
+
+        btnTruck.setOnClickListener {
+            currentVehicle = VehicleType.TRUCK
+            Toast.makeText(this, "Truck selected", Toast.LENGTH_SHORT).show()
+            txtVehicleStatus.text = "VEHICLE: TRUCK"
+            startRouting()
+        }
+
         // ✅ Load OSM graph
         val parser = OSMParser()
         graph = parser.parse(this, "BarangaySanIsidro.osm")
-        hazardManager = HazardManager(graph, map, blockedEdges)
+        hazardManager = HazardManager(graph, map,)
 
         val btnRoute = findViewById<Button>(R.id.btnRoute)
         val btnHazard = findViewById<Button>(R.id.btnHazard)
@@ -535,7 +577,8 @@ class MainActivity : AppCompatActivity() {
             val result = dijkstra(
                 graph,
                 start,
-                blockedEdges
+                emptySet()
+
             ) { edge ->
 
                 val fromNode = graph.nodes[edge.from]!!
@@ -544,8 +587,11 @@ class MainActivity : AppCompatActivity() {
                 hazardManager.getAdjustedWeight(
                     GeoPoint(fromNode.lat, fromNode.lon),
                     GeoPoint(toNode.lat, toNode.lon),
-                    edge.weight
+                    edge.weight,
+                    currentVehicle
                 )
+
+
             }
 
             val path = getPath(result.previous, end)
@@ -579,9 +625,6 @@ class MainActivity : AppCompatActivity() {
 
         }.start()
 
-
-
-        Log.d("ROUTE_DEBUG", "Blocked edges count = ${blockedEdges.size}")
     }
 
 

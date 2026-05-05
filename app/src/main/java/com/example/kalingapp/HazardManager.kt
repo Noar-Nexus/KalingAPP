@@ -3,6 +3,7 @@ package com.example.kalingapp
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polyline
 
 
@@ -11,31 +12,14 @@ class HazardManager(
 
     private val graph: Graph,
     private val map: MapView,
-    private val blockedEdges: MutableSet<String>
+    private val maxHazards: Int = 5,
+    private val hazardOverlays: MutableList<Overlay> = mutableListOf<org.osmdroid.views.overlay.Overlay>()
 
 ) {
 
     private val hazardZones = mutableListOf<HazardZone>()
 
-    fun blockRoad(from: String, to: String) {
 
-        blockedEdges.add("$from-$to")
-        blockedEdges.add("$to-$from")
-
-        val nodeA = graph.nodes[from] ?: return
-        val nodeB = graph.nodes[to] ?: return
-
-        val line = Polyline().apply {
-            setPoints(
-                listOf(
-                    GeoPoint(nodeA.lat, nodeA.lon),
-                    GeoPoint(nodeB.lat, nodeB.lon)
-                )
-            )
-            color = android.graphics.Color.RED
-            width = 20f
-        }
-    }
 
     fun addHazard(lat: Double, lon: Double, radiusMeters: Double = 40.0) {
 
@@ -60,38 +44,28 @@ class HazardManager(
 
 
     }
+        //Vehicle list to allow which hazard zone.
+    private fun isAllowed(zone: HazardZone, vehicle: VehicleType): Boolean {
+        return when (zone.severity) {
 
-    fun blockEdgesInRadius(center: GeoPoint, radius: Double) {
-
-        val edgesToBlock = collectBlockedEdges(center, radius)
-
-        for ((from, to) in edgesToBlock) {
-            blockRoad(from, to)
-        }
-    }
-
-    private fun collectBlockedEdges(center: GeoPoint, radius: Double): List<Pair<String, String>> {
-
-        val result = mutableListOf<Pair<String, String>>()
-
-        for ((fromId, edges) in graph.adjacencyList) {
-
-            val fromNode = graph.nodes[fromId] ?: continue
-            val fromPoint = GeoPoint(fromNode.lat, fromNode.lon)
-
-            for (edge in edges) {
-
-                val toNode = graph.nodes[edge.to] ?: continue
-                val toPoint = GeoPoint(toNode.lat, toNode.lon)
-
-                if (isEdgeInsideRadius(fromPoint, toPoint, center, radius)) {
-                    result.add(edge.from to edge.to)
-                }
+            Severity.HEAVY -> when (vehicle){
+                VehicleType.EMERGENCY -> true
+                else -> false
             }
-        }
 
-        return result
+
+            Severity.MEDIUM -> when (vehicle) {
+                VehicleType.BIKE -> false
+                VehicleType.CAR -> true
+                VehicleType.TRICYCLE -> false
+                VehicleType.TRUCK -> true
+                VehicleType.EMERGENCY -> true
+            }
+
+            Severity.LIGHT -> true
+        }
     }
+
 
     private fun isEdgeInsideRadius(
         a: GeoPoint,
@@ -170,7 +144,8 @@ class HazardManager(
     fun getAdjustedWeight(
         from: GeoPoint,
         to: GeoPoint,
-        baseWeight: Double
+        baseWeight: Double,
+        vehicle: VehicleType = VehicleType.CAR
     ): Double {
 
         var multiplier = 1.0
@@ -181,10 +156,42 @@ class HazardManager(
 
             if (isEdgeInsideRadius(from, to, center, zone.radius)) {
 
-                multiplier *= when (zone.severity) {
-                    Severity.LIGHT -> 1.5
-                    Severity.MEDIUM -> 3.0
-                    Severity.HEAVY -> 10.0
+                // 🚫 HARD BLOCK FIRST
+                if (!isAllowed(zone, vehicle)) {
+                    return Double.MAX_VALUE
+                }
+
+                multiplier *= when (vehicle) {
+
+                    VehicleType.BIKE -> when (zone.severity) {
+                        Severity.LIGHT -> 2.0
+                        Severity.MEDIUM -> 5.0
+                        Severity.HEAVY -> 1.0
+                    }
+
+                    VehicleType.TRICYCLE -> when (zone.severity) {
+                        Severity.LIGHT -> 2.0
+                        Severity.MEDIUM -> 5.0
+                        Severity.HEAVY -> 1.0
+                    }
+
+                    VehicleType.CAR -> when (zone.severity) {
+                        Severity.LIGHT -> 1.2
+                        Severity.MEDIUM -> 2.0
+                        Severity.HEAVY -> 1.0
+                    }
+
+                    VehicleType.TRUCK -> when (zone.severity) {
+                        Severity.LIGHT -> 1.0
+                        Severity.MEDIUM -> 1.5
+                        Severity.HEAVY -> 1.0
+                    }
+
+                    VehicleType.EMERGENCY -> when (zone.severity) {
+                        Severity.LIGHT -> 1.0
+                        Severity.MEDIUM -> 1.5
+                        Severity.HEAVY -> 3.0
+                    }
                 }
             }
         }
@@ -212,14 +219,15 @@ class HazardManager(
             strokeWidth = 2f
         }
 
-
-
         val marker = Marker(map).apply {
             position = center
             title = "Hazard Zone"
             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
         }
 
+        // ✅ TRACK overlays (IMPORTANT)
+        hazardOverlays.add(circle)
+        hazardOverlays.add(marker)
 
         map.overlays.addAll(listOf(circle, marker))
     }
@@ -229,6 +237,20 @@ class HazardManager(
         radius: Double,
         severity: Severity
     ) {
+
+        if (hazardZones.size >= maxHazards) {
+
+            if (hazardOverlays.size >= 2) {
+                val oldCircle = hazardOverlays.removeAt(0)
+                val oldMarker = hazardOverlays.removeAt(0)
+
+                map.overlays.remove(oldCircle)
+                map.overlays.remove(oldMarker)
+            }
+
+            hazardZones.removeAt(0)
+        }
+
         val zone = HazardZone(
             center.latitude,
             center.longitude,
@@ -238,19 +260,14 @@ class HazardManager(
 
         hazardZones.add(zone)
 
-        Thread {
+        // ✅ UI FIRST (fast feedback)
+        map.post {
+            drawHazardCircle(center, radius, severity)
+        }
 
-            val edges = collectBlockedEdges(center, radius)
 
-            for ((from, to) in edges) {
-                blockRoad(from, to)
-            }
-
-            map.post {
-                drawHazardCircle(center, radius, severity)
-            }
-
-        }.start()
     }
-
 }
+
+
+

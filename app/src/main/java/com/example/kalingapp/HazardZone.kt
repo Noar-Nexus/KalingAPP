@@ -7,6 +7,14 @@ data class HazardZone(
     val severity: Severity
 )
 
+enum class VehicleType {
+    BIKE,
+    CAR,
+    EMERGENCY,
+    TRICYCLE,
+    TRUCK
+}
+
 enum class Severity {
     LIGHT,
     MEDIUM,

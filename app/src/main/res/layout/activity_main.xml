@@ -14,7 +14,7 @@
         android:layout_gravity="center"
         android:visibility="gone" />
 
-    <!-- 🔥 CONTROL PANEL -->
+    <!-- 🔥 CONTROL PANEL (ALL BUTTONS INSIDE HERE) -->
     <LinearLayout
         android:id="@+id/controlPanel"
         android:layout_width="match_parent"
@@ -23,6 +23,8 @@
         android:orientation="vertical"
         android:padding="12dp"
         android:background="#AA000000">
+
+
 
         <!-- MODE TOGGLE -->
         <LinearLayout
@@ -68,6 +70,53 @@
                 android:layout_height="wrap_content"
                 android:text="HEAVY" />
         </LinearLayout>
+
+        <!-- VEHICLE SELECTION -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="8dp">
+
+            <Button
+                android:id="@+id/btnBike"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="BIKE" />
+
+            <Button
+                android:id="@+id/btnCar"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="CAR" />
+
+            <Button
+                android:id="@+id/btnEmergency"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="EMERGENCY" />
+
+            <Button
+                android:id="@+id/btnTricycle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="TRICYCLE" />
+
+            <Button
+                android:id="@+id/btnTruck"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="TRUCK" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/txtVehicleStatus"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="VEHICLE: CAR"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"
+            android:layout_marginTop="8dp"/>
 
     </LinearLayout>
 
