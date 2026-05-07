@@ -21,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
 import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 
@@ -48,6 +49,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var txtVehicleStatus: TextView
     @Volatile private var routingVersion = 0
     @Volatile private var isRouting = false
+    private var pendingHazardPoint: GeoPoint? = null
+    private var previewCircle: org.osmdroid.views.overlay.Polygon? = null
+    private lateinit var hazardPanel: View
+    private lateinit var seekRadius: SeekBar
+    private lateinit var txtRadius: TextView
+    private lateinit var btnPlacedHazard: Button
 
 
 
@@ -79,6 +86,54 @@ class MainActivity : AppCompatActivity() {
         val btnEmergency = findViewById<Button>(R.id.btnEmergency)
         val btnTricycle = findViewById<Button>(R.id.btnTricycle)
         val btnTruck = findViewById<Button>(R.id.btnTruck)
+        hazardPanel = findViewById(R.id.hazardPanel)
+        seekRadius = findViewById(R.id.seekRadius)
+        txtRadius = findViewById(R.id.txtRadius)
+        btnPlacedHazard = findViewById(R.id.btnPlacedHazard)
+
+        btnPlacedHazard.setOnClickListener {
+
+            val center = pendingHazardPoint ?: return@setOnClickListener
+
+            hazardManager.addUserHazard(
+                center,
+                currentRadius,
+                currentSeverity
+            )
+
+            previewCircle?.let {
+                map.overlays.remove(it)
+                previewCircle = null
+            }
+
+            pendingHazardPoint = null
+
+            hazardPanel.visibility = View.GONE
+
+            Toast.makeText(this, "Hazard placed", Toast.LENGTH_SHORT).show()
+            map.invalidate()
+        }
+
+        seekRadius.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+
+                currentRadius = progress.coerceAtLeast(10).toDouble()
+
+                txtRadius.text = "RADIUS: ${currentRadius.toInt()}m"
+
+                // 🔥 live preview update after map tap
+                pendingHazardPoint?.let {
+                    showOrUpdatePreview(it)
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                // optional: you could snap or finalize preview here
+            }
+        })
 
         btnBike.setOnClickListener {
             currentVehicle = VehicleType.BIKE
@@ -129,27 +184,32 @@ class MainActivity : AppCompatActivity() {
 
         btnRoute.setOnClickListener {
             currentMode = MapMode.ROUTE
+            hazardPanel.visibility = View.GONE
             Toast.makeText(this, "Route Mode", Toast.LENGTH_SHORT).show()
         }
 
         btnHazard.setOnClickListener {
             currentMode = MapMode.HAZARD
+            hazardPanel.visibility = View.VISIBLE
             Toast.makeText(this, "Hazard Mode", Toast.LENGTH_SHORT).show()
         }
 
         btnLight.setOnClickListener {
             currentSeverity = Severity.LIGHT
             currentRadius = 25.0
+            pendingHazardPoint?.let { showOrUpdatePreview(it) }
         }
 
         btnMedium.setOnClickListener {
             currentSeverity = Severity.MEDIUM
             currentRadius = 40.0
+            pendingHazardPoint?.let { showOrUpdatePreview(it) }
         }
 
         btnHeavy.setOnClickListener {
             currentSeverity = Severity.HEAVY
             currentRadius = 60.0
+            pendingHazardPoint?.let { showOrUpdatePreview(it) }
         }
 
 
@@ -269,40 +329,10 @@ class MainActivity : AppCompatActivity() {
                         if (isProcessingTap) return true
                         isProcessingTap = true
 
-                        Toast.makeText(this@MainActivity, "Placing hazard...", Toast.LENGTH_SHORT).show()
+                        pendingHazardPoint = geoPoint
+                        showOrUpdatePreview(geoPoint)
 
-                        // 🚀 Move EVERYTHING to background
-                        Thread {
-
-                            val center = geoPoint
-                            val radius = currentRadius
-                            val severity = currentSeverity
-
-                            val zone = HazardZone(
-                                center.latitude,
-                                center.longitude,
-                                radius,
-                                severity
-                            )
-
-                            runOnUiThread {
-
-                                hazardManager.addUserHazard(center, radius, severity)
-
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "Hazard placed",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-
-                                map.post {
-                                    map.invalidate() // safer than direct call
-                                }
-
-                                isProcessingTap = false
-                            }
-
-                        }.start()
+                        isProcessingTap = false
                     }
                 }
 
@@ -728,7 +758,25 @@ class MainActivity : AppCompatActivity() {
         return largestComponent
     }
 
+    private fun showOrUpdatePreview(center: GeoPoint) {
 
+        // remove old preview first
+        previewCircle?.let {
+            map.overlays.remove(it)
+        }
+
+        val circle = org.osmdroid.views.overlay.Polygon().apply {
+            points = hazardManager.createCircle(center, currentRadius) // ✅ FIX ADDED HERE
+
+            fillColor = 0x33FF0000
+            strokeColor = android.graphics.Color.RED
+            strokeWidth = 3f
+        }
+
+        previewCircle = circle
+        map.overlays.add(circle)
+        map.invalidate()
+    }
 
 
     private fun startRouting() {

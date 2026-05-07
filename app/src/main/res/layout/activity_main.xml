@@ -14,7 +14,7 @@
         android:layout_gravity="center"
         android:visibility="gone" />
 
-    <!-- 🔥 CONTROL PANEL (ALL BUTTONS INSIDE HERE) -->
+    <!-- CONTROL PANEL -->
     <LinearLayout
         android:id="@+id/controlPanel"
         android:layout_width="match_parent"
@@ -23,8 +23,6 @@
         android:orientation="vertical"
         android:padding="12dp"
         android:background="#AA000000">
-
-
 
         <!-- MODE TOGGLE -->
         <LinearLayout
@@ -45,12 +43,17 @@
                 android:text="HAZARD" />
         </LinearLayout>
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#33FFFFFF"
+            android:layout_marginVertical="6dp" />
+
         <!-- SEVERITY BUTTONS -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginTop="8dp">
+            android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btnLight"
@@ -71,43 +74,66 @@
                 android:text="HEAVY" />
         </LinearLayout>
 
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#33FFFFFF"
+            android:layout_marginVertical="6dp" />
+
         <!-- VEHICLE SELECTION -->
-        <LinearLayout
-            android:layout_width="wrap_content"
+        <HorizontalScrollView
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:layout_marginTop="8dp">
+            android:scrollbars="none">
 
-            <Button
-                android:id="@+id/btnBike"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="BIKE" />
+                android:orientation="horizontal">
 
-            <Button
-                android:id="@+id/btnCar"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="CAR" />
+                <Button
+                    android:id="@+id/btnBike"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="90dp"
+                    android:text="BIKE" />
 
-            <Button
-                android:id="@+id/btnEmergency"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="EMERGENCY" />
+                <Button
+                    android:id="@+id/btnCar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="90dp"
+                    android:text="CAR" />
 
-            <Button
-                android:id="@+id/btnTricycle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="TRICYCLE" />
+                <Button
+                    android:id="@+id/btnEmergency"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="120dp"
+                    android:text="EMERGENCY" />
 
-            <Button
-                android:id="@+id/btnTruck"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="TRUCK" />
-        </LinearLayout>
+                <Button
+                    android:id="@+id/btnTricycle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="110dp"
+                    android:text="TRICYCLE" />
+
+                <Button
+                    android:id="@+id/btnTruck"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="90dp"
+                    android:text="TRUCK" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="#33FFFFFF"
+            android:layout_marginVertical="6dp" />
 
         <TextView
             android:id="@+id/txtVehicleStatus"
@@ -116,8 +142,45 @@
             android:text="VEHICLE: CAR"
             android:textColor="#FFFFFF"
             android:textStyle="bold"
-            android:layout_marginTop="8dp"/>
+            android:layout_marginTop="4dp" />
 
+    </LinearLayout>
+
+    <!-- 🔥 HAZARD PANEL (hidden until map tap) -->
+    <LinearLayout
+        android:id="@+id/hazardPanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:paddingBottom="24dp"
+        android:background="#CC000000"
+        android:elevation="12dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/txtRadius"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="RADIUS: 40m"
+            android:textColor="#FFFFFF"
+            android:textStyle="bold"/>
+
+        <SeekBar
+            android:id="@+id/seekRadius"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:max="500"
+            android:progress="40"/>
+
+        <Button
+            android:id="@+id/btnPlacedHazard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="PLACE HAZARD"/>
     </LinearLayout>
 
 </FrameLayout>

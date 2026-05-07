@@ -87,7 +87,7 @@ class HazardManager(
         return distanceMeters(mid, center) < radius
     }
 
-    private fun createCircle(center: GeoPoint, radiusMeters: Double, points: Int = 36): List<GeoPoint> {
+    fun createCircle(center: GeoPoint, radiusMeters: Double, points: Int = 36): List<GeoPoint> {
 
         val result = mutableListOf<GeoPoint>()
 
@@ -148,55 +148,49 @@ class HazardManager(
         vehicle: VehicleType = VehicleType.CAR
     ): Double {
 
-        var multiplier = 1.0
+        var penalty = 1.0
 
         for (zone in hazardZones) {
 
             val center = GeoPoint(zone.lat, zone.lon)
 
-            if (isEdgeInsideRadius(from, to, center, zone.radius)) {
+            if (!isEdgeInsideRadius(from, to, center, zone.radius)) continue
 
-                // 🚫 HARD BLOCK FIRST
-                if (!isAllowed(zone, vehicle)) {
-                    return Double.MAX_VALUE
-                }
-
-                multiplier *= when (vehicle) {
-
-                    VehicleType.BIKE -> when (zone.severity) {
-                        Severity.LIGHT -> 2.0
-                        Severity.MEDIUM -> 5.0
-                        Severity.HEAVY -> 1.0
-                    }
-
-                    VehicleType.TRICYCLE -> when (zone.severity) {
-                        Severity.LIGHT -> 2.0
-                        Severity.MEDIUM -> 5.0
-                        Severity.HEAVY -> 1.0
-                    }
-
-                    VehicleType.CAR -> when (zone.severity) {
-                        Severity.LIGHT -> 1.2
-                        Severity.MEDIUM -> 2.0
-                        Severity.HEAVY -> 1.0
-                    }
-
-                    VehicleType.TRUCK -> when (zone.severity) {
-                        Severity.LIGHT -> 1.0
-                        Severity.MEDIUM -> 1.5
-                        Severity.HEAVY -> 1.0
-                    }
-
-                    VehicleType.EMERGENCY -> when (zone.severity) {
-                        Severity.LIGHT -> 1.0
-                        Severity.MEDIUM -> 1.5
-                        Severity.HEAVY -> 3.0
-                    }
-                }
+            // 🚫 HARD BLOCK
+            if (!isAllowed(zone, vehicle)) {
+                return Double.MAX_VALUE
             }
+
+            // 🔥 SOFT PENALTY (DO NOT stack endlessly)
+            val zonePenalty = when (vehicle) {
+
+                VehicleType.BIKE,
+                VehicleType.TRICYCLE -> when (zone.severity) {
+                    Severity.LIGHT -> 1.5
+                    Severity.MEDIUM -> 3.0
+                    Severity.HEAVY -> 6.0
+                }
+
+                VehicleType.CAR -> when (zone.severity) {
+                    Severity.LIGHT -> 1.2
+                    Severity.MEDIUM -> 2.0
+                    Severity.HEAVY -> 4.0
+                }
+
+                VehicleType.TRUCK -> when (zone.severity) {
+                    Severity.LIGHT -> 1.1
+                    Severity.MEDIUM -> 1.5
+                    Severity.HEAVY -> 3.0
+                }
+
+                VehicleType.EMERGENCY -> 1.0
+            }
+
+            // instead of multiplying endlessly, clamp influence
+            penalty = maxOf(penalty, zonePenalty)
         }
 
-        return baseWeight * multiplier
+        return baseWeight * penalty
     }
 
 
