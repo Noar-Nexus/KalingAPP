@@ -46,6 +46,8 @@ class MainActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var txtVehicleStatus: TextView
+    @Volatile private var routingVersion = 0
+    @Volatile private var isRouting = false
 
 
 
@@ -198,6 +200,17 @@ class MainActivity : AppCompatActivity() {
 
                 val geoPoint = mapView.projection.fromPixels(e.x.toInt(), e.y.toInt()) as GeoPoint
 
+                if (!isInsideBarangay(geoPoint)) {
+
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Outside routing area",
+                        Toast.LENGTH_SHORT
+                    ).show()
+
+                    return true
+                }
+
                 when (currentMode) {
 
                     MapMode.ROUTE -> {
@@ -206,6 +219,18 @@ class MainActivity : AppCompatActivity() {
                         isProcessingTap = true
 
                         val nearest = findNearestNode(geoPoint)
+
+                        if (nearest == null) {
+
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Outside routing area",
+                                Toast.LENGTH_SHORT
+                            ).show()
+
+                            isProcessingTap = false
+                            return true
+                        }
 
                         val hasEdges = graph.adjacencyList[nearest]?.isNotEmpty() == true
 
@@ -328,16 +353,15 @@ class MainActivity : AppCompatActivity() {
      }
 
 
-    private fun findNearestNode(point: GeoPoint): String {
+    private fun findNearestNode(point: GeoPoint): String? {
 
-        var nearestId = ""
+        var nearestId: String? = null
         var minDist = Double.MAX_VALUE
 
         for ((id, node) in graph.nodes) {
 
             val neighbors = graph.adjacencyList[id]
 
-            // 🔥 REQUIRE STRONG CONNECTION
             if (neighbors == null || neighbors.size < 2) continue
 
             val dist = distanceMeters(
@@ -349,6 +373,12 @@ class MainActivity : AppCompatActivity() {
                 minDist = dist
                 nearestId = id
             }
+        }
+
+        // 🚫 reject if too far from road network
+        if (minDist > 80) {
+            Log.e("ROUTE", "No nearby road found")
+            return null
         }
 
         return nearestId
@@ -498,7 +528,15 @@ class MainActivity : AppCompatActivity() {
 
         val location = myLocationOverlay.myLocation ?: return
 
-        val currentPoint = GeoPoint(location.latitude, location.longitude)
+        val rawPoint = GeoPoint(location.latitude, location.longitude)
+
+        val nearestNodeId = findNearestNode(rawPoint) ?: return
+        val nearestNode = graph.nodes[nearestNodeId] ?: return
+
+        val currentPoint = GeoPoint(
+            nearestNode.lat,
+            nearestNode.lon
+        )
 
         val last = lastRoutePoint
 
@@ -512,12 +550,12 @@ class MainActivity : AppCompatActivity() {
         val distance = distanceMeters(last, currentPoint)
 
         // Only reroute if moved 10–15m+
-        if (distance >= 5.0) {
+        if (distance >= 12.0) {
 
             val now = System.currentTimeMillis()
 
             // 🚫 prevent rapid rerouting spam
-            if (now - lastGpsRouteTime < 3000) return
+            if (now - lastGpsRouteTime < 4000) return
 
             lastGpsRouteTime = now
 
@@ -570,9 +608,22 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        if (isRouting) {
+            Log.d("ROUTE", "Skipped: already routing")
+            return
+        }
 
+        isRouting = true
+
+        routingVersion++
+        val currentVersion = routingVersion
 
         Thread {
+
+            if (currentVersion != routingVersion) {
+                isRouting = false
+                return@Thread
+            }
 
             val result = dijkstra(
                 graph,
@@ -598,6 +649,11 @@ class MainActivity : AppCompatActivity() {
 
             runOnUiThread {
 
+                if (currentVersion != routingVersion) return@runOnUiThread
+
+                // draw route safely here
+                Log.d("TEST_ROUTE", "PATH LENGTH = ${path.size}")
+
                 Log.d("TEST_ROUTE", "PATH SIZE = ${path.size}")
 
                 if (path.size >= 2) {
@@ -621,10 +677,17 @@ class MainActivity : AppCompatActivity() {
 
                 startNode = null
                 endNode = null
+                isRouting = false
             }
 
         }.start()
 
+    }
+
+    private fun isInsideBarangay(point: GeoPoint): Boolean {
+
+        return point.latitude in 6.132602..6.165658 &&
+                point.longitude in 125.142415..125.189706
     }
 
 
@@ -670,6 +733,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startRouting() {
 
+
         val location = myLocationOverlay.myLocation
 
         if (location == null) {
@@ -678,11 +742,29 @@ class MainActivity : AppCompatActivity() {
         }
 
         val currentPoint = GeoPoint(location.latitude, location.longitude)
-        val nearest = findNearestNode(currentPoint)
 
-        val hasEdges = graph.adjacencyList[nearest]?.isNotEmpty() == true
-        if (!hasEdges) {
-            Log.e("GPS_ROUTE", "GPS node has no edges")
+        if (!isInsideBarangay(currentPoint)) {
+
+            Log.e("GPS_ROUTE", "Outside Barangay bounds")
+
+            runOnUiThread {
+                clearRoute()
+
+                Toast.makeText(
+                    this,
+                    "Outside Barangay San Isidro",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+
+            return
+        }
+
+        val nearest = findNearestNode(currentPoint) ?: run {
+
+            Log.e("GPS_ROUTE", "No nearby road")
+
+            clearRoute()
             return
         }
 
