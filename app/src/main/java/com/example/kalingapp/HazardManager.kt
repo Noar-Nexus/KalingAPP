@@ -156,19 +156,17 @@ class HazardManager(
 
             if (!isEdgeInsideRadius(from, to, center, zone.radius)) continue
 
-            // 🚫 HARD BLOCK
             if (!isAllowed(zone, vehicle)) {
                 return Double.MAX_VALUE
             }
 
-            // 🔥 SOFT PENALTY (DO NOT stack endlessly)
             val zonePenalty = when (vehicle) {
 
                 VehicleType.BIKE,
                 VehicleType.TRICYCLE -> when (zone.severity) {
                     Severity.LIGHT -> 1.5
                     Severity.MEDIUM -> 3.0
-                    Severity.HEAVY -> 6.0
+                    Severity.HEAVY -> Double.MAX_VALUE
                 }
 
                 VehicleType.CAR -> when (zone.severity) {
@@ -186,7 +184,11 @@ class HazardManager(
                 VehicleType.EMERGENCY -> 1.0
             }
 
-            // instead of multiplying endlessly, clamp influence
+            // 🚫 hard block from severe hazard
+            if (zonePenalty == Double.MAX_VALUE) {
+                return Double.MAX_VALUE
+            }
+
             penalty = maxOf(penalty, zonePenalty)
         }
 

@@ -38,6 +38,8 @@ class MainActivity : AppCompatActivity() {
     private var lastGpsRouteTime = 0L
     private var startNode: String? = null
     private var endNode: String? = null
+    private var currentStartNode: String? = null
+    private var currentEndNode: String? = null
     private var evacuationNode: String? = null
     private var currentVehicle = VehicleType.CAR
 
@@ -100,6 +102,8 @@ class MainActivity : AppCompatActivity() {
                 currentRadius,
                 currentSeverity
             )
+
+            startRouting()
 
             previewCircle?.let {
                 map.overlays.remove(it)
@@ -316,10 +320,10 @@ class MainActivity : AppCompatActivity() {
 
                         map.overlays.add(tapMarker)
 
-                        startNode = nearest
-                        endNode = evacuationNode
-
-                        startRoutingFromTap()
+                        requestRoute(
+                            nearest,
+                            evacuationNode ?: return true
+                        )
 
                         isProcessingTap = false
                     }
@@ -579,13 +583,13 @@ class MainActivity : AppCompatActivity() {
 
         val distance = distanceMeters(last, currentPoint)
 
-        // Only reroute if moved 10–15m+
-        if (distance >= 12.0) {
+        // Only reroute if moved 5m+
+        if (distance >= 5.0) {
 
             val now = System.currentTimeMillis()
 
             // 🚫 prevent rapid rerouting spam
-            if (now - lastGpsRouteTime < 4000) return
+            if (now - lastGpsRouteTime < 1500) return
 
             lastGpsRouteTime = now
 
@@ -704,9 +708,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-
-                startNode = null
-                endNode = null
                 isRouting = false
             }
 
@@ -781,48 +782,83 @@ class MainActivity : AppCompatActivity() {
 
     private fun startRouting() {
 
+        val start = currentStartNode ?: run {
 
-        val location = myLocationOverlay.myLocation
+            val location = myLocationOverlay.myLocation ?: return
 
-        if (location == null) {
-            Toast.makeText(this, "Getting GPS location...", Toast.LENGTH_SHORT).show()
-            return
+            val gpsPoint = GeoPoint(
+                location.latitude,
+                location.longitude
+            )
+
+            findNearestNode(gpsPoint) ?: return
         }
 
-        val currentPoint = GeoPoint(location.latitude, location.longitude)
+        val end = currentEndNode ?: evacuationNode ?: return
 
-        if (!isInsideBarangay(currentPoint)) {
+        if (isRouting) {
+            routingVersion++
+        }
 
-            Log.e("GPS_ROUTE", "Outside Barangay bounds")
+        isRouting = true
 
-            runOnUiThread {
-                clearRoute()
+        val currentVersion = ++routingVersion
 
-                Toast.makeText(
-                    this,
-                    "Outside Barangay San Isidro",
-                    Toast.LENGTH_SHORT
-                ).show()
+        Thread {
+
+            val result = dijkstra(
+                graph,
+                start,
+                emptySet()
+
+            ) { edge ->
+
+                val fromNode = graph.nodes[edge.from]!!
+                val toNode = graph.nodes[edge.to]!!
+
+                hazardManager.getAdjustedWeight(
+                    GeoPoint(fromNode.lat, fromNode.lon),
+                    GeoPoint(toNode.lat, toNode.lon),
+                    edge.weight,
+                    currentVehicle
+                )
             }
 
-            return
-        }
+            val path = getPath(result.previous, end)
 
-        val nearest = findNearestNode(currentPoint) ?: run {
+            runOnUiThread {
 
-            Log.e("GPS_ROUTE", "No nearby road")
+                if (currentVersion != routingVersion) return@runOnUiThread
 
-            clearRoute()
-            return
-        }
+                isRouting = false
 
-        startNode = nearest
-        endNode = evacuationNode
+                if (path.size >= 2) {
 
-        Log.d("GPS_ROUTE", "Start (GPS) = $startNode")
-        Log.d("GPS_ROUTE", "End (Evac) = $endNode")
+                    drawRouteFromPath(path, start, end)
 
-        startRoutingFromTap()
+                } else {
+
+                    clearRoute()
+
+                    Toast.makeText(
+                        this,
+                        "No valid route found",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+
+        }.start()
+    }
+
+    private fun requestRoute(
+        start: String,
+        end: String
+    ) {
+        currentStartNode = start
+        currentEndNode = end
+
+        startRouting()
     }
 
     private fun clearRoute() {
