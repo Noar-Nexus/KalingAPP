@@ -14,32 +14,45 @@ import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
-import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import com.example.kalingapp.GraphUtils.distanceMeters
+
 
 
 class MainActivity : AppCompatActivity() {
+
+    override fun onResume() {
+        super.onResume()
+        gpsManager.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        gpsManager.onPause()
+    }
 
 
 
     private lateinit var map: MapView
     private lateinit var myLocationOverlay: MyLocationNewOverlay
-    private var routeLine: Polyline? = null
+    private lateinit var routingManager: RoutingManager
+    private lateinit var gpsManager: GPSManager
 
-    private var lastRoutePoint: GeoPoint? = null
-    private var lastGpsRouteTime = 0L
+    private var gpsStartNode: String? = null
+    private var selectedStartNode: String? = null
+    private var lastRerouteTime = 0L
+    private val rerouteCooldown = 1500L
+
     private var startNode: String? = null
     private var endNode: String? = null
     private var currentStartNode: String? = null
-    private var currentEndNode: String? = null
+
     private var evacuationNode: String? = null
     private var currentVehicle = VehicleType.CAR
 
@@ -49,21 +62,25 @@ class MainActivity : AppCompatActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var txtVehicleStatus: TextView
-    @Volatile private var routingVersion = 0
-    @Volatile private var isRouting = false
+
     private var pendingHazardPoint: GeoPoint? = null
     private var previewCircle: org.osmdroid.views.overlay.Polygon? = null
     private lateinit var hazardPanel: View
     private lateinit var seekRadius: SeekBar
     private lateinit var txtRadius: TextView
     private lateinit var btnPlacedHazard: Button
-
-
-
+    private var routeControlMode = RouteControlMode.GPS
+    private val isManualMode: Boolean
+        get() = routeControlMode == RouteControlMode.MANUAL
 
     private enum class MapMode {
         ROUTE,
         HAZARD
+    }
+
+    private enum class RouteControlMode {
+        GPS,
+        MANUAL
     }
 
     private var currentMode = MapMode.ROUTE
@@ -75,8 +92,8 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         setContentView(R.layout.activity_main)
-        txtVehicleStatus = findViewById(R.id.txtVehicleStatus)
 
+        txtVehicleStatus = findViewById(R.id.txtVehicleStatus)
 
         Configuration.getInstance().userAgentValue = packageName
 
@@ -88,148 +105,77 @@ class MainActivity : AppCompatActivity() {
         val btnEmergency = findViewById<Button>(R.id.btnEmergency)
         val btnTricycle = findViewById<Button>(R.id.btnTricycle)
         val btnTruck = findViewById<Button>(R.id.btnTruck)
+
         hazardPanel = findViewById(R.id.hazardPanel)
         seekRadius = findViewById(R.id.seekRadius)
         txtRadius = findViewById(R.id.txtRadius)
         btnPlacedHazard = findViewById(R.id.btnPlacedHazard)
 
-        btnPlacedHazard.setOnClickListener {
-
-            val center = pendingHazardPoint ?: return@setOnClickListener
-
-            hazardManager.addUserHazard(
-                center,
-                currentRadius,
-                currentSeverity
-            )
-
-            startRouting()
-
-            previewCircle?.let {
-                map.overlays.remove(it)
-                previewCircle = null
-            }
-
-            pendingHazardPoint = null
-
-            hazardPanel.visibility = View.GONE
-
-            Toast.makeText(this, "Hazard placed", Toast.LENGTH_SHORT).show()
-            map.invalidate()
-        }
-
-        seekRadius.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-
-                currentRadius = progress.coerceAtLeast(10).toDouble()
-
-                txtRadius.text = "RADIUS: ${currentRadius.toInt()}m"
-
-                // 🔥 live preview update after map tap
-                pendingHazardPoint?.let {
-                    showOrUpdatePreview(it)
-                }
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                // optional: you could snap or finalize preview here
-            }
-        })
-
-        btnBike.setOnClickListener {
-            currentVehicle = VehicleType.BIKE
-            Toast.makeText(this, "Bike selected", Toast.LENGTH_SHORT).show()
-            txtVehicleStatus.text = "VEHICLE: BIKE"
-            startRouting()
-        }
-
-        btnCar.setOnClickListener {
-            currentVehicle = VehicleType.CAR
-            Toast.makeText(this, "Car selected", Toast.LENGTH_SHORT).show()
-            txtVehicleStatus.text = "VEHICLE: CAR"
-            startRouting()
-        }
-
-        btnEmergency.setOnClickListener {
-            currentVehicle = VehicleType.EMERGENCY
-            Toast.makeText(this, "Emergency selected", Toast.LENGTH_SHORT).show()
-            txtVehicleStatus.text = "VEHICLE: EMERGENCY VEHICLE"
-            startRouting()
-        }
-
-        btnTricycle.setOnClickListener {
-            currentVehicle = VehicleType.TRICYCLE
-            Toast.makeText(this, "Tricycle selected", Toast.LENGTH_SHORT).show()
-            txtVehicleStatus.text = "VEHICLE: TRICYCLE"
-            startRouting()
-        }
-
-        btnTruck.setOnClickListener {
-            currentVehicle = VehicleType.TRUCK
-            Toast.makeText(this, "Truck selected", Toast.LENGTH_SHORT).show()
-            txtVehicleStatus.text = "VEHICLE: TRUCK"
-            startRouting()
-        }
-
-        // ✅ Load OSM graph
+        // -----------------------------
+        // GRAPH + MANAGERS INIT
+        // -----------------------------
         val parser = OSMParser()
         graph = parser.parse(this, "BarangaySanIsidro.osm")
-        hazardManager = HazardManager(graph, map,)
 
-        val btnRoute = findViewById<Button>(R.id.btnRoute)
-        val btnHazard = findViewById<Button>(R.id.btnHazard)
+        hazardManager = HazardManager(graph, map)
 
-        val btnLight = findViewById<Button>(R.id.btnLight)
-        val btnMedium = findViewById<Button>(R.id.btnMedium)
-        val btnHeavy = findViewById<Button>(R.id.btnHeavy)
-
-        btnRoute.setOnClickListener {
-            currentMode = MapMode.ROUTE
-            hazardPanel.visibility = View.GONE
-            Toast.makeText(this, "Route Mode", Toast.LENGTH_SHORT).show()
-        }
-
-        btnHazard.setOnClickListener {
-            currentMode = MapMode.HAZARD
-            hazardPanel.visibility = View.VISIBLE
-            Toast.makeText(this, "Hazard Mode", Toast.LENGTH_SHORT).show()
-        }
-
-        btnLight.setOnClickListener {
-            currentSeverity = Severity.LIGHT
-            currentRadius = 25.0
-            pendingHazardPoint?.let { showOrUpdatePreview(it) }
-        }
-
-        btnMedium.setOnClickListener {
-            currentSeverity = Severity.MEDIUM
-            currentRadius = 40.0
-            pendingHazardPoint?.let { showOrUpdatePreview(it) }
-        }
-
-        btnHeavy.setOnClickListener {
-            currentSeverity = Severity.HEAVY
-            currentRadius = 60.0
-            pendingHazardPoint?.let { showOrUpdatePreview(it) }
-        }
+        routingManager = RoutingManager(
+            activity = this,
+            map = map,
+            graph = graph,
+            hazardManager = hazardManager
+        )
 
 
+        gpsManager = GPSManager(
+            context = this,
+            activity = this,
+            map = map,
+
+            onFirstFix = { point ->
+
+                val nearest = GraphUtils.findNearestNode(point, graph)
+
+                if (nearest != null) {
+
+                    selectedStartNode = nearest
+
+                    Log.d("GPS", "First GPS fix acquired")
+                }
+            },
+
+            onMoved = { point ->
+
+                val nearest = GraphUtils.findNearestNode(point, graph)
+                    ?: return@GPSManager
+
+                gpsStartNode = nearest
+
+                Log.d("GPS", "Moved to node = $nearest")
+
+                // 🚫 Ignore GPS rerouting while manual route is active
+                if (isManualMode) return@GPSManager
+
+                currentStartNode = nearest
+
+                reroute()
+            }
+        )
 
         Log.d("OSM", "Graph nodes: ${graph.nodes.size}")
 
+        // -----------------------------
+        // INITIALIZATIONS
+        // -----------------------------
         setupMap()
-        setupGPS()
-        setupUpdater()
-        waitForGPSThenRoute()
         requestLocationPermission()
+        gpsManager.setupGPS()
+        gpsManager.startWatchingGPS()
 
-
-
-
-        val mainComponent = getMainComponent()
+        // -----------------------------
+        // EVACUATION NODE SETUP
+        // -----------------------------
+        val mainComponent = GraphUtils.getMainComponent(graph)
 
         val evacuationPoint = GeoPoint(6.143711, 125.179137)
 
@@ -252,26 +198,125 @@ class MainActivity : AppCompatActivity() {
 
         evacuationNode = bestNode
 
-        Log.d("EVAC", "Evac node (MAIN COMPONENT) = $evacuationNode")
+        Log.d("EVAC", "Evac node = $evacuationNode")
+
+        // -----------------------------
+        // VEHICLE BUTTONS
+        // -----------------------------
+        btnBike.setOnClickListener { setVehicleAndRoute(VehicleType.BIKE) }
+        btnCar.setOnClickListener { setVehicleAndRoute(VehicleType.CAR) }
+        btnEmergency.setOnClickListener { setVehicleAndRoute(VehicleType.EMERGENCY) }
+        btnTricycle.setOnClickListener { setVehicleAndRoute(VehicleType.TRICYCLE) }
+        btnTruck.setOnClickListener { setVehicleAndRoute(VehicleType.TRUCK) }
+
+        // -----------------------------
+        // MODE BUTTONS
+        // -----------------------------
+        val btnUseGPS = findViewById<Button>(R.id.btnUseGPS)
+        val btnRoute = findViewById<Button>(R.id.btnRoute)
+        val btnHazard = findViewById<Button>(R.id.btnHazard)
+
+
+        // -----------------------------
+        // SEVERITY BUTTONS
+        // -----------------------------
+        val btnLight = findViewById<Button>(R.id.btnLight)
+        val btnMedium = findViewById<Button>(R.id.btnMedium)
+        val btnHeavy = findViewById<Button>(R.id.btnHeavy)
 
 
 
+        // -----------------------------
+        // BUTTON LOGIC
+        // -----------------------------
+        btnUseGPS.setOnClickListener {
 
+            routeControlMode = RouteControlMode.GPS
 
+            clearSelection()
+
+            Toast.makeText(
+                this,
+                "GPS routing enabled",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        btnRoute.setOnClickListener {
+            currentMode = MapMode.ROUTE
+            hazardPanel.visibility = View.GONE
+            Toast.makeText(this, "Manual Mode", Toast.LENGTH_SHORT).show()
+        }
+
+        btnHazard.setOnClickListener {
+            currentMode = MapMode.HAZARD
+            hazardPanel.visibility = View.VISIBLE
+            Toast.makeText(this, "Hazard Mode, Select Severity", Toast.LENGTH_SHORT).show()
+        }
+
+        btnLight.setOnClickListener {
+            currentSeverity = Severity.LIGHT
+            currentRadius = 25.0
+            pendingHazardPoint?.let { showOrUpdatePreview(it)
+                Toast.makeText(this, "Selected LIGHT", Toast.LENGTH_SHORT).show()
+
+            }
+        }
+
+        btnMedium.setOnClickListener {
+            currentSeverity = Severity.MEDIUM
+            currentRadius = 40.0
+            pendingHazardPoint?.let { showOrUpdatePreview(it)
+                Toast.makeText(this, "Selected MEDIUM", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnHeavy.setOnClickListener {
+            currentSeverity = Severity.HEAVY
+            currentRadius = 60.0
+            pendingHazardPoint?.let { showOrUpdatePreview(it)
+                Toast.makeText(this, "Selected HEAVY", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        // -----------------------------
+        // HAZARD PLACEMENT
+        // -----------------------------
+        btnPlacedHazard.setOnClickListener {
+
+            val center = pendingHazardPoint ?: return@setOnClickListener
+
+            hazardManager.addUserHazard(
+                center,
+                currentRadius,
+                currentSeverity
+            )
+
+            reroute()
+
+            previewCircle?.let {
+                map.overlays.remove(it)
+                previewCircle = null
+            }
+
+            pendingHazardPoint = null
+            hazardPanel.visibility = View.GONE
+
+            Toast.makeText(this, "Hazard placed", Toast.LENGTH_SHORT).show()
+            map.invalidate()
+        }
+
+        // -----------------------------
+        // MAP TAP HANDLER
+        // -----------------------------
         map.overlays.add(object : org.osmdroid.views.overlay.Overlay() {
 
             override fun onSingleTapConfirmed(e: MotionEvent, mapView: MapView): Boolean {
 
                 val geoPoint = mapView.projection.fromPixels(e.x.toInt(), e.y.toInt()) as GeoPoint
 
-                if (!isInsideBarangay(geoPoint)) {
-
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Outside routing area",
-                        Toast.LENGTH_SHORT
-                    ).show()
-
+                if (!GraphUtils.isInsideBarangay(geoPoint)) {
+                    Toast.makeText(this@MainActivity, "Outside routing area", Toast.LENGTH_SHORT).show()
                     return true
                 }
 
@@ -281,32 +326,18 @@ class MainActivity : AppCompatActivity() {
 
                         if (isProcessingTap) return true
                         isProcessingTap = true
+                        routeControlMode = RouteControlMode.MANUAL
 
-                        val nearest = findNearestNode(geoPoint)
+                        val nearest = GraphUtils.findNearestNode(geoPoint, graph)
 
-                        if (nearest == null) {
-
-                            Toast.makeText(
-                                this@MainActivity,
-                                "Outside routing area",
-                                Toast.LENGTH_SHORT
-                            ).show()
-
-                            isProcessingTap = false
-                            return true
-                        }
-
-                        val hasEdges = graph.adjacencyList[nearest]?.isNotEmpty() == true
-
-                        if (!hasEdges) {
+                        if (nearest == null || graph.adjacencyList[nearest]?.isNotEmpty() != true) {
                             Toast.makeText(this@MainActivity, "No road nearby", Toast.LENGTH_SHORT).show()
                             isProcessingTap = false
                             return true
                         }
 
-                        if (startNode == nearest && tapMarker != null) {
+                        if (currentStartNode == nearest && tapMarker != null) {
                             clearSelection()
-                            Toast.makeText(this@MainActivity, "Selection cleared", Toast.LENGTH_SHORT).show()
                             isProcessingTap = false
                             return true
                         }
@@ -320,10 +351,9 @@ class MainActivity : AppCompatActivity() {
 
                         map.overlays.add(tapMarker)
 
-                        requestRoute(
-                            nearest,
-                            evacuationNode ?: return true
-                        )
+                        currentStartNode = nearest
+
+                        reroute()
 
                         isProcessingTap = false
                     }
@@ -345,100 +375,54 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        val allNodes = graph.nodes.keys.toList()
+        Log.d("TEST_ROUTE", "READY")
 
-// pick a node that actually has neighbors
-        var start = ""
-        var end = ""
 
-        for (id in allNodes) {
-            val neighbors = graph.adjacencyList[id]
-            if (neighbors != null && neighbors.size > 1) {
-                start = id
-                end = neighbors.first().to
-                break
+        seekRadius.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+
+            override fun onProgressChanged(
+                seekBar: SeekBar?,
+                progress: Int,
+                fromUser: Boolean
+            ) {
+
+                currentRadius = progress.coerceAtLeast(10).toDouble()
+
+                txtRadius.text = "RADIUS: ${currentRadius.toInt()}m"
+
+                // LIVE PREVIEW UPDATE
+                pendingHazardPoint?.let {
+                    showOrUpdatePreview(it)
+                }
             }
-        }
 
-        Log.d("TEST_ROUTE", "START=$start END=$end")
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
 
+                // EMPTY
 
+            }
 
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
 
+                // EMPTY
 
+            }
+        })
     }
 
 
- private fun waitForGPSThenRoute() {
-
-         handler.post(object : Runnable {
-            override fun run() {
-
-                val location = myLocationOverlay.myLocation
-
-                 if (location != null) {
-                     startRouting()
-                 } else {
-                    Log.d("GPS", "Waiting for GPS...")
-                    handler.postDelayed(this, 2000)
-                                  }
-             }
-         })
-     }
 
 
-    private fun findNearestNode(point: GeoPoint): String? {
+    private fun setVehicleAndRoute(type: VehicleType) {
 
-        var nearestId: String? = null
-        var minDist = Double.MAX_VALUE
+        currentVehicle = type
+        txtVehicleStatus.text = "VEHICLE: $type"
 
-        for ((id, node) in graph.nodes) {
+        val start = selectedStartNode ?: gpsStartNode ?: return
+        val end = evacuationNode ?: return
 
-            val neighbors = graph.adjacencyList[id]
-
-            if (neighbors == null || neighbors.size < 2) continue
-
-            val dist = distanceMeters(
-                GeoPoint(node.lat, node.lon),
-                point
-            )
-
-            if (dist < minDist) {
-                minDist = dist
-                nearestId = id
-            }
-        }
-
-        // 🚫 reject if too far from road network
-        if (minDist > 80) {
-            Log.e("ROUTE", "No nearby road found")
-            return null
-        }
-
-        return nearestId
+        reroute()
     }
-
-    private fun isReachable(start: String, end: String): Boolean {
-
-        val visited = mutableSetOf<String>()
-        val stack = ArrayDeque<String>()
-        stack.add(start)
-
-        while (stack.isNotEmpty()) {
-            val node = stack.removeLast()
-            if (!visited.add(node)) continue
-
-            if (node == end) return true
-
-            graph.adjacencyList[node]?.forEach {
-                stack.add(it.to)
-            }
-        }
-
-        return false
-    }
-
-
 
 
     private lateinit var graph: Graph
@@ -448,38 +432,7 @@ class MainActivity : AppCompatActivity() {
         return GeoPoint(node.lat, node.lon)
     }
 
-    private fun drawRouteFromPath(path: List<String>,
-                                  startNode: String,
-                                  endNode: String) {
 
-        if (path.size < 2 || path.first() != startNode || path.last() != endNode) {
-            Log.e("ROUTE", "No valid route found between nodes")
-            return
-        }
-
-        val geoPoints = mutableListOf<GeoPoint>()
-
-        for (nodeId in path) {
-            val node = graph.nodes[nodeId]
-            if (node != null) {
-                geoPoints.add(GeoPoint(node.lat, node.lon))
-            }
-        }
-
-        clearRoute()
-
-        val line = Polyline().apply {
-            setPoints(geoPoints)
-            color = android.graphics.Color.BLUE
-            width = 10f
-        }
-
-        routeLine = line
-        map.overlays.add(line)
-
-
-        Log.d("ROUTE_DEBUG", "Route nodes = $path")
-    }
 
 
 
@@ -529,236 +482,6 @@ class MainActivity : AppCompatActivity() {
 
     }
 
-
-    private fun setupGPS() {
-
-        val provider = GpsMyLocationProvider(this)
-
-        myLocationOverlay = MyLocationNewOverlay(provider, map)
-
-        myLocationOverlay.enableMyLocation()
-        myLocationOverlay.enableFollowLocation()
-        myLocationOverlay.setDrawAccuracyEnabled(true)
-
-        map.overlays.add(myLocationOverlay)
-    }
-
-
-    private fun setupUpdater() {
-
-        handler.post(object : Runnable {
-            override fun run() {
-
-                updateStartFromGPS()
-
-                handler.postDelayed(this, 3000)
-            }
-        })
-    }
-
-
-
-    private fun updateStartFromGPS() {
-
-        val location = myLocationOverlay.myLocation ?: return
-
-        val rawPoint = GeoPoint(location.latitude, location.longitude)
-
-        val nearestNodeId = findNearestNode(rawPoint) ?: return
-        val nearestNode = graph.nodes[nearestNodeId] ?: return
-
-        val currentPoint = GeoPoint(
-            nearestNode.lat,
-            nearestNode.lon
-        )
-
-        val last = lastRoutePoint
-
-        // First run → always route
-        if (last == null) {
-            lastRoutePoint = currentPoint
-
-            return
-        }
-
-        val distance = distanceMeters(last, currentPoint)
-
-        // Only reroute if moved 5m+
-        if (distance >= 5.0) {
-
-            val now = System.currentTimeMillis()
-
-            // 🚫 prevent rapid rerouting spam
-            if (now - lastGpsRouteTime < 1500) return
-
-            lastGpsRouteTime = now
-
-            Log.d("ROUTE", "Rerouting, moved $distance meters")
-
-            lastRoutePoint = currentPoint
-            startRouting()
-        }
-    }
-
-
-
-
-    private fun distanceMeters(a: GeoPoint, b: GeoPoint): Double {
-
-        val results = FloatArray(1)
-
-        android.location.Location.distanceBetween(
-            a.latitude, a.longitude,
-            b.latitude, b.longitude,
-            results
-        )
-
-        return results[0].toDouble()
-    }
-
-    fun getPath(previous: Map<String, String?>, target: String): List<String> {
-
-        val path = mutableListOf<String>()
-        var current: String? = target
-
-        while (current != null) {
-            path.add(current)
-            current = previous[current]
-        }
-
-        return path.reversed()
-    }
-
-
-    private fun startRoutingFromTap() {
-        val start = startNode
-        val end = endNode
-
-        if (start == null || end == null) return
-
-        // 🔥 CHECK BEFORE THREAD
-        if (!isReachable(start, end)) {
-            Log.e("ROUTE", "No connection between start and evacuation")
-            return
-        }
-
-        if (isRouting) {
-            Log.d("ROUTE", "Skipped: already routing")
-            return
-        }
-
-        isRouting = true
-
-        routingVersion++
-        val currentVersion = routingVersion
-
-        Thread {
-
-            if (currentVersion != routingVersion) {
-                isRouting = false
-                return@Thread
-            }
-
-            val result = dijkstra(
-                graph,
-                start,
-                emptySet()
-
-            ) { edge ->
-
-                val fromNode = graph.nodes[edge.from]!!
-                val toNode = graph.nodes[edge.to]!!
-
-                hazardManager.getAdjustedWeight(
-                    GeoPoint(fromNode.lat, fromNode.lon),
-                    GeoPoint(toNode.lat, toNode.lon),
-                    edge.weight,
-                    currentVehicle
-                )
-
-
-            }
-
-            val path = getPath(result.previous, end)
-
-            runOnUiThread {
-
-                if (currentVersion != routingVersion) return@runOnUiThread
-
-                // draw route safely here
-                Log.d("TEST_ROUTE", "PATH LENGTH = ${path.size}")
-
-                Log.d("TEST_ROUTE", "PATH SIZE = ${path.size}")
-
-                if (path.size >= 2) {
-
-
-                    drawRouteFromPath(path, start, end)
-                    Log.d("TEST_ROUTE", "ROUTE SUCCESS")
-
-                } else {
-
-                    Log.e("TEST_ROUTE", "ROUTE FAILED")
-
-
-                    // optional cleanup (important UX)
-                    tapMarker?.let {
-                        map.overlays.remove(it)
-                        tapMarker = null
-                    }
-                }
-
-                isRouting = false
-            }
-
-        }.start()
-
-    }
-
-    private fun isInsideBarangay(point: GeoPoint): Boolean {
-
-        return point.latitude in 6.132602..6.165658 &&
-                point.longitude in 125.142415..125.189706
-    }
-
-
-
-
-    private fun getMainComponent(): Set<String> {
-
-        val visited = mutableSetOf<String>()
-        val largestComponent = mutableSetOf<String>()
-
-        for (node in graph.nodes.keys) {
-
-            if (node in visited) continue
-
-            val currentComponent = mutableSetOf<String>()
-            val stack = ArrayDeque<String>()
-            stack.add(node)
-
-            while (stack.isNotEmpty()) {
-                val current = stack.removeLast()
-                if (!currentComponent.add(current)) continue
-
-                graph.adjacencyList[current]?.forEach {
-                    stack.add(it.to)
-                }
-            }
-
-            visited.addAll(currentComponent)
-
-            if (currentComponent.size > largestComponent.size) {
-                largestComponent.clear()
-                largestComponent.addAll(currentComponent)
-            }
-        }
-
-        Log.d("GRAPH", "Main component size = ${largestComponent.size}")
-
-        return largestComponent
-    }
-
     private fun showOrUpdatePreview(center: GeoPoint) {
 
         // remove old preview first
@@ -779,94 +502,29 @@ class MainActivity : AppCompatActivity() {
         map.invalidate()
     }
 
+    private fun reroute() {
 
-    private fun startRouting() {
+        val now = System.currentTimeMillis()
 
-        val start = currentStartNode ?: run {
-
-            val location = myLocationOverlay.myLocation ?: return
-
-            val gpsPoint = GeoPoint(
-                location.latitude,
-                location.longitude
-            )
-
-            findNearestNode(gpsPoint) ?: return
+        if (now - lastRerouteTime < rerouteCooldown) {
+            return
         }
 
-        val end = currentEndNode ?: evacuationNode ?: return
+        lastRerouteTime = now
 
-        if (isRouting) {
-            routingVersion++
-        }
+        val start = currentStartNode
+            ?: selectedStartNode
+            ?: gpsStartNode
+            ?: return
 
-        isRouting = true
+        val end = evacuationNode ?: return
 
-        val currentVersion = ++routingVersion
-
-        Thread {
-
-            val result = dijkstra(
-                graph,
-                start,
-                emptySet()
-
-            ) { edge ->
-
-                val fromNode = graph.nodes[edge.from]!!
-                val toNode = graph.nodes[edge.to]!!
-
-                hazardManager.getAdjustedWeight(
-                    GeoPoint(fromNode.lat, fromNode.lon),
-                    GeoPoint(toNode.lat, toNode.lon),
-                    edge.weight,
-                    currentVehicle
-                )
-            }
-
-            val path = getPath(result.previous, end)
-
-            runOnUiThread {
-
-                if (currentVersion != routingVersion) return@runOnUiThread
-
-                isRouting = false
-
-                if (path.size >= 2) {
-
-                    drawRouteFromPath(path, start, end)
-
-                } else {
-
-                    clearRoute()
-
-                    Toast.makeText(
-                        this,
-                        "No valid route found",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-
-        }.start()
+        routingManager.setStartNode(start)
+        routingManager.setEndNode(end)
+        routingManager.setVehicle(currentVehicle)
+        routingManager.requestRoute()
     }
 
-    private fun requestRoute(
-        start: String,
-        end: String
-    ) {
-        currentStartNode = start
-        currentEndNode = end
-
-        startRouting()
-    }
-
-    private fun clearRoute() {
-        routeLine?.let {
-            map.overlays.remove(it)
-            routeLine = null
-        }
-    }
 
     private fun clearSelection() {
         tapMarker?.let {
@@ -876,7 +534,7 @@ class MainActivity : AppCompatActivity() {
 
         startNode = null
         endNode = null
-        clearRoute()
+        routingManager.clearRoute()
 
     }
 }

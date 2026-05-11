@@ -1,5 +1,6 @@
 package com.example.kalingapp
 
+import android.util.Log
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
@@ -45,26 +46,20 @@ class HazardManager(
 
     }
         //Vehicle list to allow which hazard zone.
-    private fun isAllowed(zone: HazardZone, vehicle: VehicleType): Boolean {
-        return when (zone.severity) {
+        private fun isAllowed(zone: HazardZone, vehicle: VehicleType): Boolean {
+            return when (zone.severity) {
 
-            Severity.HEAVY -> when (vehicle){
-                VehicleType.EMERGENCY -> true
-                else -> false
+                Severity.HEAVY -> vehicle == VehicleType.EMERGENCY
+
+                Severity.MEDIUM -> when (vehicle) {
+                    VehicleType.BIKE -> false
+                    VehicleType.TRICYCLE -> false
+                    else -> true
+                }
+
+                Severity.LIGHT -> true
             }
-
-
-            Severity.MEDIUM -> when (vehicle) {
-                VehicleType.BIKE -> false
-                VehicleType.CAR -> true
-                VehicleType.TRICYCLE -> false
-                VehicleType.TRUCK -> true
-                VehicleType.EMERGENCY -> true
-            }
-
-            Severity.LIGHT -> true
         }
-    }
 
 
     private fun isEdgeInsideRadius(
@@ -77,14 +72,8 @@ class HazardManager(
         val distA = distanceMeters(a, center)
         val distB = distanceMeters(b, center)
 
-        if (distA < radius || distB < radius) return true
+        return minOf(distA, distB) < radius
 
-        val mid = GeoPoint(
-            (a.latitude + b.latitude) / 2,
-            (a.longitude + b.longitude) / 2
-        )
-
-        return distanceMeters(mid, center) < radius
     }
 
     fun createCircle(center: GeoPoint, radiusMeters: Double, points: Int = 36): List<GeoPoint> {
@@ -156,8 +145,9 @@ class HazardManager(
 
             if (!isEdgeInsideRadius(from, to, center, zone.radius)) continue
 
+            // HARD BLOCK
             if (!isAllowed(zone, vehicle)) {
-                return Double.MAX_VALUE
+                return Double.POSITIVE_INFINITY
             }
 
             val zonePenalty = when (vehicle) {
@@ -166,13 +156,13 @@ class HazardManager(
                 VehicleType.TRICYCLE -> when (zone.severity) {
                     Severity.LIGHT -> 1.5
                     Severity.MEDIUM -> 3.0
-                    Severity.HEAVY -> Double.MAX_VALUE
+                    Severity.HEAVY -> Double.POSITIVE_INFINITY
                 }
 
                 VehicleType.CAR -> when (zone.severity) {
                     Severity.LIGHT -> 1.2
                     Severity.MEDIUM -> 2.0
-                    Severity.HEAVY -> 4.0
+                    Severity.HEAVY -> 5.0
                 }
 
                 VehicleType.TRUCK -> when (zone.severity) {
@@ -184,13 +174,14 @@ class HazardManager(
                 VehicleType.EMERGENCY -> 1.0
             }
 
-            // 🚫 hard block from severe hazard
-            if (zonePenalty == Double.MAX_VALUE) {
-                return Double.MAX_VALUE
+            if (zonePenalty == Double.POSITIVE_INFINITY) {
+                return Double.POSITIVE_INFINITY
             }
 
-            penalty = maxOf(penalty, zonePenalty)
+            penalty *= zonePenalty
         }
+
+        penalty = penalty.coerceAtMost(10.0)
 
         return baseWeight * penalty
     }
@@ -256,12 +247,16 @@ class HazardManager(
 
         hazardZones.add(zone)
 
-        // ✅ UI FIRST (fast feedback)
+        // UI FIRST (fast feedback)
         map.post {
             drawHazardCircle(center, radius, severity)
         }
 
 
+    }
+
+    fun clearHazards() {
+        hazardZones.clear()
     }
 }
 

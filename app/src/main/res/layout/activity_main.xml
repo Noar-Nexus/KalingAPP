@@ -31,10 +31,16 @@
             android:orientation="horizontal">
 
             <Button
+                android:id="@+id/btnUseGPS"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="AUTO"/>
+
+            <Button
                 android:id="@+id/btnRoute"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="ROUTE" />
+                android:text="MANUAL" />
 
             <Button
                 android:id="@+id/btnHazard"
