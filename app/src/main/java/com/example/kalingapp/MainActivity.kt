@@ -41,6 +41,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var map: MapView
     private lateinit var myLocationOverlay: MyLocationNewOverlay
+    private var lastGpsPoint: GeoPoint? = null
     private lateinit var routingManager: RoutingManager
     private lateinit var gpsManager: GPSManager
 
@@ -148,6 +149,20 @@ class MainActivity : AppCompatActivity() {
 
                 val nearest = GraphUtils.findNearestNode(point, graph)
                     ?: return@GPSManager
+
+                val last = lastGpsPoint
+
+                if (last != null) {
+
+                    val moved = GraphUtils.distanceMeters(last, point)
+
+                    // Ignore GPS jitter
+                    if (moved < 8) {
+                        return@GPSManager
+                    }
+                }
+
+                lastGpsPoint = point
 
                 gpsStartNode = nearest
 

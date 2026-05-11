@@ -56,9 +56,21 @@ class GPSManager(
                     locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
 
                 if (!gpsEnabled) {
+
                     Log.d("GPS", "GPS disabled")
+
+                    myLocationOverlay.disableMyLocation()
+
                     handler.postDelayed(this, updateInterval)
                     return
+                }
+
+                    // GPS became enabled again
+                if (!myLocationOverlay.isMyLocationEnabled) {
+
+                    Log.d("GPS", "Re-enabling GPS overlay")
+
+                    myLocationOverlay.enableMyLocation()
                 }
 
                 val location = myLocationOverlay.myLocation
