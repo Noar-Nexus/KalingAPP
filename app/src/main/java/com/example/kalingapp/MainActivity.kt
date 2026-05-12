@@ -198,7 +198,8 @@ class MainActivity : AppCompatActivity() {
             GeoPoint(6.146883, 125.175348), // Lagao 2nd Barrio Elem
             GeoPoint(6.136405, 125.184957), // Mt. Calvary Church
             GeoPoint(6.145537, 125.185629), // SPED Integrated School
-            GeoPoint(6.134705, 125.171456)  // Lagao National Highschool
+            GeoPoint(6.134705, 125.171456),  // Lagao National Highschool
+            GeoPoint(6.132669, 125.168207) // St. Michael Archangel Parish Church
         )
 
         for (evacPoint in evacuationPoints) {
@@ -567,6 +568,12 @@ class MainActivity : AppCompatActivity() {
             Marker(map).apply {
                 position = GeoPoint(6.134924, 125.171365) // Lagao NHS marker
                 title = "Lagao National High School"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            },
+
+            Marker(map).apply {
+                position = GeoPoint(6.132244, 125.168250) // St. Michael Archangel Parish marker
+                title = "St. Michael Archangel Parish"
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
             }
         )
