@@ -139,13 +139,13 @@ class HazardManager(
 
         var penalty = 1.0
 
-        for (zone in hazardZones) {
+        for (zone in hazardZones.toList()) {
 
             val center = GeoPoint(zone.lat, zone.lon)
 
             if (!isEdgeInsideRadius(from, to, center, zone.radius)) continue
 
-            // HARD BLOCK
+            // HARD BLOCKING MAKING SURE WEIGHING BECOMES INFINITY
             if (!isAllowed(zone, vehicle)) {
                 return Double.POSITIVE_INFINITY
             }
@@ -256,7 +256,34 @@ class HazardManager(
     }
 
     fun clearHazards() {
+
         hazardZones.clear()
+
+        for (overlay in hazardOverlays) {
+            map.overlays.remove(overlay)
+        }
+
+        hazardOverlays.clear()
+
+        map.invalidate()
+    }
+
+    fun removeLastHazard() {
+
+        if (hazardZones.isEmpty()) return
+
+        hazardZones.removeAt(hazardZones.lastIndex)
+
+        if (hazardOverlays.size >= 2) {
+
+            val marker = hazardOverlays.removeAt(hazardOverlays.lastIndex)
+            val circle = hazardOverlays.removeAt(hazardOverlays.lastIndex)
+
+            map.overlays.remove(marker)
+            map.overlays.remove(circle)
+        }
+
+        map.invalidate()
     }
 }
 

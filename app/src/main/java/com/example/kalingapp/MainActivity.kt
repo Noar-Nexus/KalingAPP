@@ -230,6 +230,8 @@ class MainActivity : AppCompatActivity() {
         val btnUseGPS = findViewById<Button>(R.id.btnUseGPS)
         val btnRoute = findViewById<Button>(R.id.btnRoute)
         val btnHazard = findViewById<Button>(R.id.btnHazard)
+        val btnRemoveLastHazard = findViewById<Button>(R.id.btnRemoveLastHazard)
+        val btnClearHazards = findViewById<Button>(R.id.btnClearHazards)
 
 
         // -----------------------------
@@ -267,6 +269,32 @@ class MainActivity : AppCompatActivity() {
             currentMode = MapMode.HAZARD
             hazardPanel.visibility = View.VISIBLE
             Toast.makeText(this, "Hazard Mode, Select Severity", Toast.LENGTH_SHORT).show()
+        }
+
+        btnRemoveLastHazard.setOnClickListener {
+
+            hazardManager.removeLastHazard()
+
+            reroute()
+
+            Toast.makeText(
+                this,
+                "Last hazard removed",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        btnClearHazards.setOnClickListener {
+
+            hazardManager.clearHazards()
+
+            reroute()
+
+            Toast.makeText(
+                this,
+                "All hazards cleared",
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         btnLight.setOnClickListener {
