@@ -40,7 +40,6 @@ class MainActivity : AppCompatActivity() {
 
 
     private lateinit var map: MapView
-    private lateinit var myLocationOverlay: MyLocationNewOverlay
     private var lastGpsPoint: GeoPoint? = null
     private lateinit var routingManager: RoutingManager
     private lateinit var gpsManager: GPSManager
@@ -54,14 +53,13 @@ class MainActivity : AppCompatActivity() {
     private var endNode: String? = null
     private var currentStartNode: String? = null
 
-    private var evacuationNode: String? = null
+    private val evacuationNodes = mutableListOf<String>()
     private var currentVehicle = VehicleType.CAR
 
     private var tapMarker: Marker? = null
     private lateinit var hazardManager: HazardManager
     private var isProcessingTap = false
 
-    private val handler = Handler(Looper.getMainLooper())
     private lateinit var txtVehicleStatus: TextView
 
     private var pendingHazardPoint: GeoPoint? = null
@@ -187,33 +185,48 @@ class MainActivity : AppCompatActivity() {
         gpsManager.setupGPS()
         gpsManager.startWatchingGPS()
 
+
+        val mainComponent = GraphUtils.getMainComponent(graph)
+
+
         // -----------------------------
         // EVACUATION NODE SETUP
         // -----------------------------
-        val mainComponent = GraphUtils.getMainComponent(graph)
+        val evacuationPoints = listOf(
+            GeoPoint(6.143711, 125.179137), // City Hall
+            GeoPoint(6.133500, 125.182313), // GSCNSSAT
+            GeoPoint(6.146883, 125.175348), // Lagao 2nd Barrio Elem
+            GeoPoint(6.136405, 125.184957), // Mt. Calvary Church
+            GeoPoint(6.145537, 125.185629), // SPED Integrated School
+            GeoPoint(6.134705, 125.171456)  // Lagao National Highschool
+        )
 
-        val evacuationPoint = GeoPoint(6.143711, 125.179137)
+        for (evacPoint in evacuationPoints) {
 
-        var bestNode = ""
-        var minDist = Double.MAX_VALUE
+            var bestNode = ""
+            var minDist = Double.MAX_VALUE
 
-        for (id in mainComponent) {
-            val node = graph.nodes[id] ?: continue
+            for (id in mainComponent) {
 
-            val dist = distanceMeters(
-                GeoPoint(node.lat, node.lon),
-                evacuationPoint
-            )
+                val node = graph.nodes[id] ?: continue
 
-            if (dist < minDist) {
-                minDist = dist
-                bestNode = id
+                val dist = distanceMeters(
+                    GeoPoint(node.lat, node.lon),
+                    evacPoint
+                )
+
+                if (dist < minDist) {
+                    minDist = dist
+                    bestNode = id
+                }
+            }
+
+            if (bestNode.isNotEmpty()) {
+                evacuationNodes.add(bestNode)
             }
         }
 
-        evacuationNode = bestNode
-
-        Log.d("EVAC", "Evac node = $evacuationNode")
+        Log.d("EVAC", "Evacuation nodes = ${evacuationNodes.size}")
 
         // -----------------------------
         // VEHICLE BUTTONS
@@ -462,7 +475,7 @@ class MainActivity : AppCompatActivity() {
         txtVehicleStatus.text = "VEHICLE: $type"
 
         val start = selectedStartNode ?: gpsStartNode ?: return
-        val end = evacuationNode ?: return
+        val end = evacuationNodes ?: return
 
         reroute()
     }
@@ -516,13 +529,49 @@ class MainActivity : AppCompatActivity() {
             )
         )
 
-        val marker = Marker(map).apply {
-            position = sanIsidro
-            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-        }
+        // -----------------------------
+        // EVACUATION MARKERS
+        // -----------------------------
+        val evacuationMarkers = listOf(
 
-        map.overlays.add(marker)
+            Marker(map).apply {
+                position = GeoPoint(6.1438, 125.1793) // City Hall (restore original)
+                title = "City Hall"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            },
 
+            Marker(map).apply {
+                position = GeoPoint(6.132995, 125.182041) // GSCNSSAT marker
+                title = "GSCNSSAT"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            },
+
+            Marker(map).apply {
+                position = GeoPoint(6.146522, 125.175574) // Lagao 2nd Barrio Elem marker
+                title = "Lagao 2nd Barrio Elementary School"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            },
+
+            Marker(map).apply {
+                position = GeoPoint(6.136491, 125.184969) // Mt. Calvary Church marker
+                title = "Mt. Calvary Church"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            },
+
+            Marker(map).apply {
+                position = GeoPoint(6.145316, 125.184731) // SPED Integrated School marker
+                title = "SPED Integrated School"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            },
+
+            Marker(map).apply {
+                position = GeoPoint(6.134924, 125.171365) // Lagao NHS marker
+                title = "Lagao National High School"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            }
+        )
+
+        map.overlays.addAll(evacuationMarkers)
     }
 
     private fun showOrUpdatePreview(center: GeoPoint) {
@@ -560,12 +609,51 @@ class MainActivity : AppCompatActivity() {
             ?: gpsStartNode
             ?: return
 
-        val end = evacuationNode ?: return
+        val end = findBestEvacuationNode(start)
+            ?: return
 
         routingManager.setStartNode(start)
         routingManager.setEndNode(end)
         routingManager.setVehicle(currentVehicle)
         routingManager.requestRoute()
+    }
+
+    private fun findBestEvacuationNode(
+        start: String
+    ): String? {
+
+        val result = dijkstra(
+            graph,
+            start,
+            emptySet()
+        ) { edge ->
+
+            val from = graph.nodes[edge.from]!!
+            val to = graph.nodes[edge.to]!!
+
+            hazardManager.getAdjustedWeight(
+                GeoPoint(from.lat, from.lon),
+                GeoPoint(to.lat, to.lon),
+                edge.weight,
+                currentVehicle
+            )
+        }
+
+        var bestNode: String? = null
+        var bestDistance = Double.MAX_VALUE
+
+        for (evac in evacuationNodes) {
+
+            val dist = result.distances[evac]
+                ?: Double.MAX_VALUE
+
+            if (dist < bestDistance) {
+                bestDistance = dist
+                bestNode = evac
+            }
+        }
+
+        return bestNode
     }
 
 
