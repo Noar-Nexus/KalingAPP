@@ -94,7 +94,8 @@ class MainActivity : AppCompatActivity() {
 
         txtVehicleStatus = findViewById(R.id.txtVehicleStatus)
 
-        Configuration.getInstance().userAgentValue = packageName
+        Configuration.getInstance().userAgentValue =
+            "KalingAPP/1.0 (Android; contact: ouano.cyril.lesther@gmail.com)"
 
         map = findViewById(R.id.map)
         map.setMultiTouchControls(true)
